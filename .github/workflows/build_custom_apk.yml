@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "Tipe build (debug langsung ter-sign testkey, release butuh signing tambahan)"
+        description: "Tipe build (debug langsung ter-sign testkey, release juga fallback testkey)"
         required: true
         default: "debug"
         type: choice
@@ -70,6 +70,7 @@ jobs:
           TERMUX_PACKAGE_VARIANT: "apt-android-7"
           TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: "1"
           TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS: "0"
+          TERMUX_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           USE_CUSTOM_BS: ${{ github.event.inputs.use_custom_bootstrap }}
           BS_TAG: ${{ github.event.inputs.bootstrap_release_tag }}
           ONLY_ARM64_INPUT: ${{ github.event.inputs.only_arm64 }}

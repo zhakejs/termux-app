@@ -1,17 +1,19 @@
 package com.termux.app.aistudio;
 
+import android.app.AlertDialog;
+import android.os.Handler;
+import android.os.Looper;
+
 import com.termux.app.TermuxActivity;
 
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * State Machine misi Termux AI Studio:
- * - Menyelipkan konteks Termux (riwayat input & paket terpasang).
- * - Mode Sidang AI gantian (Gemini Planner -> Pengaudit bergantian -> Gemini Executor).
- * - Mode Cepat (Estafet langsung Gemini Planner -> Gemini Executor).
- * - Self-Healing otomatis lintas-AI hingga 5x percobaan saat EXIT_CODE != 0.
+ * State Machine misi Termux AI Studio (v3 Audited).
  */
 public class MissionOrchestrator implements AiTerminalBridge.Listener {
 
@@ -27,6 +29,8 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
     private final TermuxContextScanner mContextScanner;
     private final UnifiedChatViewManager mChatView;
     private final UiCallback mUiCallback;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService mBgExecutor = Executors.newSingleThreadExecutor();
 
     private AiTabPoolManager mTabPool;
     private AiTerminalBridge mBridge;
@@ -37,6 +41,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
     private final StringBuilder mSidangFeedback = new StringBuilder();
     private final Queue<String> mAuditorQueue = new ArrayDeque<>();
     private int mSelfHealAttempt = 0;
+    private volatile boolean mMissionActive = false;
 
     public MissionOrchestrator(TermuxActivity activity,
                                RoleRouterEngine router,
@@ -55,9 +60,10 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         this.mBridge = bridge;
     }
 
-    public void startBossMission(String bossPrompt) {
+    public void startBossMission(final String bossPrompt) {
         if (mTabPool == null || mBridge == null) return;
 
+        mMissionActive = true;
         mBossGoal = bossPrompt;
         mPlannerDraft = "";
         mSidangFeedback.setLength(0);
@@ -66,31 +72,38 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         mBridge.armForMission();
 
         mChatView.addBossMessage(bossPrompt);
-        mTermuxContextSnapshot = mContextScanner.buildCompactContext();
-
         final String plannerModel = mRouter.getPlannerModel();
         setBadge("PLAN");
-        mChatView.addSystemMessage("Giliran 1: Membangunkan " + plannerModel + " untuk menyusun rencana...");
+        mChatView.addSystemMessage("Giliran 1: Memindai konteks Termux & membangunkan " + plannerModel + "...");
 
-        final String prompt =
-            "Kamu adalah Senior Linux & Termux Architect.\n"
-            + mTermuxContextSnapshot + "\n\n"
-            + "TUGAS BOSS: " + mBossGoal + "\n\n"
-            + "INSTRUKSI:\n"
-            + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
-            + "2. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).";
+        mBgExecutor.execute(() -> {
+            final String snapshot = mContextScanner.buildCompactContext();
+            mMainHandler.post(() -> {
+                if (!mMissionActive) return;
+                mTermuxContextSnapshot = snapshot;
 
-        mTabPool.wakeAndRun(AiTabPoolManager.TAB_GEMINI, true, webView ->
-            webView.evaluateJavascript(
-                AiDomScriptRegistry.getDispatchPromptJs(
-                    AiTabPoolManager.TAB_GEMINI, plannerModel, prompt, "PLAN", false
-                ),
-                null
-            )
-        );
+                final String prompt =
+                    "Kamu adalah Senior Linux & Termux Architect.\n"
+                    + mTermuxContextSnapshot + "\n\n"
+                    + "TUGAS BOSS: " + mBossGoal + "\n\n"
+                    + "INSTRUKSI:\n"
+                    + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
+                    + "2. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).";
+
+                mTabPool.wakeAndRun(AiTabPoolManager.TAB_GEMINI, true, webView ->
+                    webView.evaluateJavascript(
+                        AiDomScriptRegistry.getDispatchPromptJs(
+                            AiTabPoolManager.TAB_GEMINI, plannerModel, prompt, "PLAN", false
+                        ),
+                        null
+                    )
+                );
+            });
+        });
     }
 
     public void stopEverything() {
+        mMissionActive = false;
         mAuditorQueue.clear();
         if (mBridge != null) mBridge.triggerKillSwitch();
         if (mTabPool != null) mTabPool.stopActiveGeneration();
@@ -100,13 +113,14 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
 
     public void runExternalClipboardCode(String code) {
         if (mBridge == null) return;
-        mBridge.armForMission();
         mChatView.addCodePreviewMessage("CLIPBOARD", code);
-        mBridge.executeInTerminal(code);
+        mBridge.executeInTerminal(code, false);
     }
 
     @Override
     public void onAiResponseReceived(String tabKey, String phaseMode, String fullText, String codeBlock, String lang) {
+        if (!mMissionActive) return;
+
         String senderLabel = AiTabPoolManager.getDisplayName(tabKey);
         if (AiTabPoolManager.TAB_GEMINI.equals(tabKey)) {
             senderLabel = "PLAN".equals(phaseMode) ? mRouter.getPlannerModel() : mRouter.getExecutorModel();
@@ -141,8 +155,9 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
                 if (codeBlock.contains("pkg ") || codeBlock.contains("apt ") || codeBlock.contains("pip ")) {
                     mContextScanner.invalidatePackageCache();
                 }
-                mBridge.executeInTerminal(codeBlock);
+                mBridge.executeInTerminal(codeBlock, true);
             } else {
+                mMissionActive = false;
                 setBadge("DONE");
                 mChatView.addSystemMessage("Respons tidak berisi blok kode bash baru. Menunggu instruksi Boss.");
             }
@@ -202,9 +217,18 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
     }
 
     @Override
-    public void onManualCodeRequested(String code, String lang) {
-        mChatView.addCodePreviewMessage("MANUAL", code);
-        mBridge.executeInTerminal(code);
+    public void onManualCodeRequested(final String code, final String lang) {
+        if (code == null || code.trim().isEmpty()) return;
+        String preview = code.length() > 350 ? code.substring(0, 350) + "\n..." : code;
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Jalankan Kode di Terminal?")
+            .setMessage(preview)
+            .setPositiveButton("Jalankan", (d, w) -> {
+                mChatView.addCodePreviewMessage("MANUAL", code);
+                mBridge.executeInTerminal(code, false);
+            })
+            .setNegativeButton("Batal", null)
+            .show();
     }
 
     @Override
@@ -227,22 +251,30 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
     @Override
     public void onCommandBlocked(String reason, String snippet) {
         setBadge("BLOCKED");
-        mChatView.addErrorMessage("KEAMANAN", "Perintah diblokir: " + reason + "\n" + snippet);
+        mChatView.addErrorMessage("KEAMANAN", "Perintah diblokir: " + reason + (snippet.isEmpty() ? "" : "\n" + snippet));
         mActivity.showToast("Perintah berbahaya diblokir!", true);
     }
 
     @Override
-    public void onTerminalExitCode(int exitCode, String terminalTailLog) {
+    public void onTerminalExitCode(int exitCode, String terminalTailLog, boolean allowAutoHeal) {
         if (mUiCallback != null) mUiCallback.onRefreshTriggersRequested();
 
         if (exitCode == 0) {
             mSelfHealAttempt = 0;
+            if (allowAutoHeal) mMissionActive = false;
             setBadge("OK (0)");
             mChatView.addSystemMessage("Terminal selesai sukses (EXIT_CODE:0).");
             return;
         }
 
+        if (!allowAutoHeal || !mMissionActive) {
+            setBadge("ERR (" + exitCode + ")");
+            mChatView.addErrorMessage("TERMINAL", "Eksekusi manual/clipboard berhenti dengan EXIT_CODE:" + exitCode + ".");
+            return;
+        }
+
         if (mSelfHealAttempt >= MAX_SELF_HEAL_RETRIES) {
+            mMissionActive = false;
             setBadge("FAIL");
             mChatView.addErrorMessage("SELF-HEAL STOP",
                 "Gagal setelah " + MAX_SELF_HEAL_RETRIES + "x percobaan otomatis (EXIT_CODE:" + exitCode + "). Periksa terminal.");
@@ -259,10 +291,14 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
             targetTab = AiTabPoolManager.TAB_GEMINI;
             targetModel = mRouter.getExecutorModel();
             deepThink = false;
-        } else if (mSelfHealAttempt <= 4) {
+        } else if (mSelfHealAttempt <= 4 && mRouter.isAuditorEnabled(AiTabPoolManager.TAB_DEEPSEEK)) {
             targetTab = AiTabPoolManager.TAB_DEEPSEEK;
             targetModel = "";
             deepThink = mRouter.isDeepSeekR1Enabled();
+        } else if (mSelfHealAttempt <= 4 && !mRouter.getActiveAuditorQueue().isEmpty()) {
+            targetTab = mRouter.getActiveAuditorQueue().get(0);
+            targetModel = "";
+            deepThink = false;
         } else {
             targetTab = AiTabPoolManager.TAB_GEMINI;
             targetModel = mRouter.getPlannerModel();
@@ -273,18 +309,25 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
             "EXIT_CODE:" + exitCode + " — Mengoper log error ke "
             + (targetModel.isEmpty() ? AiTabPoolManager.getDisplayName(targetTab) : targetModel) + "...");
 
-        final String healPrompt =
-            "Perintah Termux sebelumnya gagal dengan EXIT_CODE:" + exitCode + " (Percobaan perbaikan #" + mSelfHealAttempt + "/5).\n"
-            + mContextScanner.buildCompactContext() + "\n\n"
-            + "LOG ERROR TERMINAL:\n```\n" + terminalTailLog + "\n```\n"
-            + "Analisa singkat errornya lalu berikan SATU blok kode ```bash ... ``` pengganti yang sudah diperbaiki dan aman.";
+        final int attemptNum = mSelfHealAttempt;
+        mBgExecutor.execute(() -> {
+            final String freshContext = mContextScanner.buildCompactContext();
+            mMainHandler.post(() -> {
+                if (!mMissionActive) return;
+                final String healPrompt =
+                    "Perintah Termux sebelumnya gagal dengan EXIT_CODE:" + exitCode + " (Percobaan perbaikan #" + attemptNum + "/5).\n"
+                    + freshContext + "\n\n"
+                    + "LOG ERROR TERMINAL:\n```\n" + terminalTailLog + "\n```\n"
+                    + "Analisa singkat errornya lalu berikan SATU blok kode ```bash ... ``` pengganti yang sudah diperbaiki dan aman.";
 
-        mTabPool.wakeAndRun(targetTab, true, webView ->
-            webView.evaluateJavascript(
-                AiDomScriptRegistry.getDispatchPromptJs(targetTab, targetModel, healPrompt, "HEAL", deepThink),
-                null
-            )
-        );
+                mTabPool.wakeAndRun(targetTab, true, webView ->
+                    webView.evaluateJavascript(
+                        AiDomScriptRegistry.getDispatchPromptJs(targetTab, targetModel, healPrompt, "HEAL", deepThink),
+                        null
+                    )
+                );
+            });
+        });
     }
 
     @Override
@@ -297,5 +340,10 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
 
     private void setBadge(String text) {
         if (mUiCallback != null) mUiCallback.onStatusBadgeUpdate(text);
+    }
+
+    public void destroy() {
+        mMissionActive = false;
+        mBgExecutor.shutdownNow();
     }
 }

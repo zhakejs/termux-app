@@ -208,6 +208,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean shouldBackButtonBeMappedToEscape() {
+        if (mActivity.getAiStudioController() != null && mActivity.getAiStudioController().isShowingWebView()) {
+            return false;
+        }
         return mActivity.getProperties().isBackKeyTheEscapeKey();
     }
 
@@ -627,7 +630,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
                 }
 
-                KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), hasFocus || textInputViewHasFocus);
+                if (hasFocus || textInputViewHasFocus) {
+                    KeyboardUtils.setSoftKeyboardVisibility(getShowSoftKeyboardRunnable(), mActivity, mActivity.getTerminalView(), true);
+                } else {
+                    mActivity.getTerminalView().removeCallbacks(getShowSoftKeyboardRunnable());
+                    view.post(() -> {
+                        View focused = mActivity.getCurrentFocus();
+                        boolean keepKeyboardOpen = focused != null && (
+                            focused == mActivity.getTerminalView()
+                            || focused.getId() == R.id.terminal_toolbar_text_input
+                            || focused.getId() == R.id.aistudio_boss_input
+                            || focused instanceof EditText
+                            || focused instanceof android.webkit.WebView
+                        );
+                        if (!keepKeyboardOpen) {
+                            KeyboardUtils.hideSoftKeyboard(mActivity, mActivity.getTerminalView());
+                        }
+                    });
+                }
             }
         });
 

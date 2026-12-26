@@ -5,20 +5,25 @@ import android.os.Looper;
 import android.webkit.JavascriptInterface;
 
 import com.termux.app.TermuxActivity;
+import com.termux.shared.termux.TermuxConstants;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 
 import org.json.JSONArray;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Jembatan @JavascriptInterface ('TermuxAIBridge') antara WebView AI dan TerminalSession.
- * Menangani eksekusi perintah aman + Enter (\n), pelacakan EXIT_CODE:$?, dan Kill Switch.
  */
 public class AiTerminalBridge {
 
@@ -28,24 +33,36 @@ public class AiTerminalBridge {
         void onModelsDetected(String tabKey, List<String> models);
         void onWebInputMissing(String tabKey);
         void onCommandBlocked(String reason, String snippet);
-        void onTerminalExitCode(int exitCode, String terminalTailLog);
+        void onTerminalExitCode(int exitCode, String terminalTailLog, boolean allowAutoHeal);
         void onTerminalStatus(String badge, String message);
     }
 
-    private static final long POLL_INTERVAL_MS = 800L;
-    private static final int MAX_POLL_CYCLES = 80;
+    public interface OriginValidator {
+        boolean isTrustedOrigin();
+    }
+
+    private static final long POLL_FAST_MS = 800L;
+    private static final long POLL_SLOW_MS = 1500L;
+    private static final int FAST_POLL_STEPS = 35;
+    private static final int MAX_POLL_CYCLES = 180;
 
     private final TermuxActivity mActivity;
     private final Listener mListener;
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService mIoExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean mKilled = new AtomicBoolean(false);
 
+    private OriginValidator mOriginValidator;
     private Runnable mActivePollTask;
     private int mPollCounter = 0;
 
     public AiTerminalBridge(TermuxActivity activity, Listener listener) {
         this.mActivity = activity;
         this.mListener = listener;
+    }
+
+    public void setOriginValidator(OriginValidator validator) {
+        this.mOriginValidator = validator;
     }
 
     public void armForMission() {
@@ -57,10 +74,22 @@ public class AiTerminalBridge {
         mKilled.set(true);
         cancelPoll();
         mMainHandler.post(() -> {
-            TerminalSession session = mActivity.getCurrentSession();
-            if (session != null && session.isRunning()) {
-                session.write("\u0003\u0003\n");
+            final TerminalSession session = mActivity.getCurrentSession();
+            if (session != null && session.isRunning() && session.getPid() > 0) {
+                mIoExecutor.execute(() -> session.write("\u0003\u0003\n"));
             }
+        });
+    }
+
+    private void runIfTrustedOrigin(Runnable action) {
+        mMainHandler.post(() -> {
+            if (mOriginValidator != null && !mOriginValidator.isTrustedOrigin()) {
+                if (mListener != null) {
+                    mListener.onCommandBlocked("Akses JS Bridge dari domain tidak tepercaya ditolak.", "");
+                }
+                return;
+            }
+            action.run();
         });
     }
 
@@ -68,7 +97,8 @@ public class AiTerminalBridge {
     public void onAiResponseCompleted(final String tabKey, final String phaseMode,
                                       final String fullText, final String codeBlock, final String lang) {
         if (mKilled.get()) return;
-        mMainHandler.post(() -> {
+        runIfTrustedOrigin(() -> {
+            if (mKilled.get()) return;
             if (mListener != null) {
                 mListener.onAiResponseReceived(tabKey, phaseMode, fullText, codeBlock, lang);
             }
@@ -77,8 +107,7 @@ public class AiTerminalBridge {
 
     @JavascriptInterface
     public void onManualRunCode(final String rawCode, final String lang) {
-        mKilled.set(false);
-        mMainHandler.post(() -> {
+        runIfTrustedOrigin(() -> {
             if (mListener != null) {
                 mListener.onManualCodeRequested(rawCode, lang);
             }
@@ -96,7 +125,7 @@ public class AiTerminalBridge {
             }
         } catch (Exception ignored) {}
 
-        mMainHandler.post(() -> {
+        runIfTrustedOrigin(() -> {
             if (mListener != null) {
                 mListener.onModelsDetected(tabKey, list);
             }
@@ -105,7 +134,7 @@ public class AiTerminalBridge {
 
     @JavascriptInterface
     public void onWebInputMissing(final String tabKey) {
-        mMainHandler.post(() -> {
+        runIfTrustedOrigin(() -> {
             if (mListener != null) {
                 mListener.onWebInputMissing(tabKey);
             }
@@ -113,7 +142,11 @@ public class AiTerminalBridge {
     }
 
     public boolean executeInTerminal(String rawCode) {
-        String cleaned = TerminalSecurityGuard.sanitizeCode(rawCode);
+        return executeInTerminal(rawCode, true);
+    }
+
+    public boolean executeInTerminal(String rawCode, final boolean allowAutoHeal) {
+        final String cleaned = TerminalSecurityGuard.sanitizeCode(rawCode);
         if (cleaned.isEmpty()) return false;
 
         String danger = TerminalSecurityGuard.findDangerReason(cleaned);
@@ -122,33 +155,67 @@ public class AiTerminalBridge {
             return false;
         }
 
-        TerminalSession session = mActivity.getCurrentSession();
-        if (session == null || !session.isRunning()) {
-            if (mListener != null) mListener.onTerminalStatus("NO_TTY", "Sesi Termux belum aktif.");
+        final TerminalSession session = mActivity.getCurrentSession();
+        if (session == null || !session.isRunning() || session.getPid() <= 0) {
+            if (mListener != null) {
+                mListener.onTerminalStatus("NO_TTY", "Sesi Termux belum siap (tunggu prompt muncul).");
+            }
             return false;
         }
 
+        mKilled.set(false);
         cancelPoll();
-        String runId = String.valueOf(System.currentTimeMillis() % 100000);
-        String marker = "AISTUDIO_RUN_" + runId + "_EXIT_CODE:";
 
-        String payload;
-        if (cleaned.contains("\n")) {
-            payload = "cat << 'AISTUDIO_EOF_" + runId + "' > ~/.aistudio_exec.sh\n"
-                + cleaned + "\n"
-                + "AISTUDIO_EOF_" + runId + "\n"
-                + "bash ~/.aistudio_exec.sh; printf '\\n" + marker + "%d\\n' $?\n";
-        } else {
-            payload = cleaned + "; printf '\\n" + marker + "%d\\n' $?\n";
-        }
+        final String runId = String.valueOf(System.currentTimeMillis() % 100000);
+        final String marker = "AISTUDIO_RUN_" + runId + "_EXIT_CODE:";
+        final boolean useScriptFile = cleaned.contains("\n") || cleaned.length() > 512;
 
         if (mListener != null) mListener.onTerminalStatus("RUN", null);
-        session.write(payload);
-        startExitCodeMonitor(marker);
+
+        mIoExecutor.execute(() -> {
+            String payload;
+            if (useScriptFile) {
+                try {
+                    File homeDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH);
+                    if (!homeDir.exists()) homeDir.mkdirs();
+                    File scriptFile = new File(homeDir, ".aistudio_exec.sh");
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("#!").append(TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH).append("/bash\n");
+                    if (!cleaned.contains("set -e") && !cleaned.contains("set +e")) {
+                        sb.append("set -e\n");
+                        sb.append("set -o pipefail 2>/dev/null || true\n");
+                    }
+                    sb.append(cleaned).append("\n");
+                    try (FileOutputStream fos = new FileOutputStream(scriptFile)) {
+                        fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    scriptFile.setExecutable(true);
+                    payload = "bash ~/.aistudio_exec.sh; printf '\\n" + marker + "%d\\n' $?\n";
+                } catch (Exception e) {
+                    mMainHandler.post(() -> {
+                        if (mListener != null) {
+                            mListener.onTerminalStatus("ERR_IO", "Gagal menulis ~/.aistudio_exec.sh: " + e.getMessage());
+                        }
+                    });
+                    return;
+                }
+            } else {
+                payload = "{\n" + cleaned + "\n}; printf '\\n" + marker + "%d\\n' $?\n";
+            }
+
+            if (mKilled.get()) return;
+            session.write(payload);
+            mMainHandler.post(() -> {
+                if (!mKilled.get()) {
+                    startExitCodeMonitor(marker, allowAutoHeal);
+                }
+            });
+        });
+
         return true;
     }
 
-    private void startExitCodeMonitor(final String markerPrefix) {
+    private void startExitCodeMonitor(final String markerPrefix, final boolean allowAutoHeal) {
         mPollCounter = 0;
         final Pattern pattern = Pattern.compile(Pattern.quote(markerPrefix) + "(\\d+)");
 
@@ -158,30 +225,46 @@ public class AiTerminalBridge {
                 if (mKilled.get()) return;
                 mPollCounter++;
 
-                String transcript = readFullTranscript();
-                if (transcript != null) {
-                    Matcher m = pattern.matcher(transcript);
-                    int foundCode = -1;
-                    while (m.find()) {
-                        try {
-                            foundCode = Integer.parseInt(m.group(1));
-                        } catch (NumberFormatException ignored) {}
-                    }
-                    if (foundCode >= 0) {
-                        String tail = extractTail(transcript, 30);
-                        if (mListener != null) mListener.onTerminalExitCode(foundCode, tail);
-                        return;
-                    }
+                final String transcript = readFullTranscript();
+                if (transcript != null && !transcript.isEmpty()) {
+                    mIoExecutor.execute(() -> {
+                        if (mKilled.get()) return;
+                        Matcher m = pattern.matcher(transcript);
+                        int foundCode = -1;
+                        while (m.find()) {
+                            try {
+                                foundCode = Integer.parseInt(m.group(1));
+                            } catch (NumberFormatException ignored) {}
+                        }
+                        if (foundCode >= 0) {
+                            final int code = foundCode;
+                            final String tail = extractTail(transcript, 30);
+                            mMainHandler.post(() -> {
+                                if (!mKilled.get() && mListener != null) {
+                                    mListener.onTerminalExitCode(code, tail, allowAutoHeal);
+                                }
+                            });
+                            return;
+                        }
+                        mMainHandler.post(() -> scheduleNextPoll(this));
+                    });
+                    return;
                 }
 
-                if (mPollCounter < MAX_POLL_CYCLES) {
-                    mMainHandler.postDelayed(this, POLL_INTERVAL_MS);
-                } else if (mListener != null) {
-                    mListener.onTerminalStatus("TIMEOUT", "Perintah masih berjalan / timeout deteksi exit code.");
-                }
+                scheduleNextPoll(this);
             }
         };
-        mMainHandler.postDelayed(mActivePollTask, POLL_INTERVAL_MS);
+        mMainHandler.postDelayed(mActivePollTask, POLL_FAST_MS);
+    }
+
+    private void scheduleNextPoll(Runnable task) {
+        if (mKilled.get() || mActivePollTask != task) return;
+        if (mPollCounter < MAX_POLL_CYCLES) {
+            long delay = (mPollCounter < FAST_POLL_STEPS) ? POLL_FAST_MS : POLL_SLOW_MS;
+            mMainHandler.postDelayed(task, delay);
+        } else if (mListener != null) {
+            mListener.onTerminalStatus("TIMEOUT", "Perintah masih berjalan di terminal / timeout deteksi exit code.");
+        }
     }
 
     private String readFullTranscript() {
@@ -190,6 +273,7 @@ public class AiTerminalBridge {
             if (session == null) return null;
             TerminalEmulator emu = session.getEmulator();
             if (emu == null || emu.getScreen() == null) return null;
+            if (emu.isAlternateBufferActive()) return null;
             return emu.getScreen().getTranscriptText();
         } catch (Throwable t) {
             return null;
@@ -217,5 +301,6 @@ public class AiTerminalBridge {
     public void destroy() {
         mKilled.set(true);
         cancelPoll();
+        mIoExecutor.shutdownNow();
     }
 }

@@ -1,7 +1,9 @@
 package com.termux.app.aistudio;
 
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
@@ -18,12 +20,15 @@ import com.termux.app.TermuxActivity;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * Mengelola kolam WebView Multi-AI (Gemini, DeepSeek, Claude, ChatGPT) di balik layar:
  * - Login web resmi via Chrome Android UA spoofing + CookieManager permanen.
- * - Auto-Sleep 3-tingkat: hanya 1 AI yang bangun saat giliran kerja agar RAM tetap < 1 GB.
+ * - OAuth popup real overlay (menjaga window.opener tetap utuh tanpa memory leak).
+ * - Origin allowlist agar JS Bridge hanya aktif di domain AI resmi.
+ * - Auto-Sleep 3-tingkat agar RAM tetap ringan.
  */
 public class AiTabPoolManager {
 
@@ -55,8 +60,10 @@ public class AiTabPoolManager {
     private final Map<String, Boolean> mPageLoaded = new HashMap<>();
     private final Map<String, Long> mLastActive = new HashMap<>();
     private final Map<String, OnPageReadyAction> mPendingActions = new HashMap<>();
+    private final Map<String, Runnable> mScheduledReadyRunnables = new HashMap<>();
 
     private String mActiveTab = TAB_GEMINI;
+    private WebView mPopupWebView = null;
 
     private final Runnable mSleepSweeper = new Runnable() {
         @Override
@@ -100,9 +107,68 @@ public class AiTabPoolManager {
         return "#A0AEC0";
     }
 
+    public static boolean isTrustedAiHost(String url) {
+        if (url == null) return false;
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if (!"https".equalsIgnoreCase(scheme)) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.US);
+        return h.equals("gemini.google.com")
+            || h.equals("chat.deepseek.com")
+            || h.equals("claude.ai")
+            || h.equals("chatgpt.com")
+            || h.equals("chat.openai.com");
+    }
+
+    private static boolean isAllowedInWebView(String url) {
+        if (url == null) return false;
+        if ("about:blank".equals(url)) return true;
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return false;
+        String host = uri.getHost();
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.US);
+        if (isTrustedAiHost(url)) return true;
+        return h.endsWith(".google.com") || h.equals("google.com")
+            || h.endsWith(".googleapis.com") || h.endsWith(".gstatic.com") || h.endsWith(".youtube.com")
+            || h.endsWith(".deepseek.com") || h.equals("deepseek.com")
+            || h.endsWith(".claude.ai") || h.endsWith(".anthropic.com")
+            || h.endsWith(".openai.com") || h.endsWith(".chatgpt.com") || h.endsWith(".oaistatic.com")
+            || h.endsWith(".cloudflare.com") || h.endsWith(".challenges.cloudflare.com")
+            || h.endsWith(".apple.com") || h.endsWith(".microsoftonline.com") || h.endsWith(".live.com")
+            || h.endsWith(".github.com") || h.equals("github.com")
+            || h.endsWith(".auth0.com") || h.endsWith(".hcaptcha.com") || h.endsWith(".recaptcha.net");
+    }
+
+    private static boolean isUrlMatchingTabApp(String tabKey, String url) {
+        if (!isTrustedAiHost(url)) return false;
+        String h = Uri.parse(url).getHost();
+        if (h == null) return false;
+        h = h.toLowerCase(Locale.US);
+        if (TAB_GEMINI.equals(tabKey)) return h.equals("gemini.google.com");
+        if (TAB_DEEPSEEK.equals(tabKey)) return h.equals("chat.deepseek.com");
+        if (TAB_CLAUDE.equals(tabKey)) return h.equals("claude.ai");
+        if (TAB_CHATGPT.equals(tabKey)) return h.equals("chatgpt.com") || h.equals("chat.openai.com");
+        return false;
+    }
+
+    public boolean isActiveUrlTrustedForBridge() {
+        WebView wv = mWebViews.get(mActiveTab);
+        if (wv == null) return false;
+        String url = wv.getUrl();
+        if (url == null) url = mSavedUrls.get(mActiveTab);
+        return isTrustedAiHost(url);
+    }
+
     public void wakeAndRun(final String tabKey, boolean sleepOthersImmediately, final OnPageReadyAction action) {
         if (!mDefaultUrls.containsKey(tabKey)) return;
 
+        closePopupWebView();
+
+        String previousTab = mActiveTab;
         for (Map.Entry<String, WebView> entry : mWebViews.entrySet()) {
             String key = entry.getKey();
             if (key.equals(tabKey)) continue;
@@ -112,7 +178,9 @@ public class AiTabPoolManager {
             } else {
                 other.onPause();
                 other.setVisibility(View.GONE);
-                mLastActive.put(key, System.currentTimeMillis());
+                if (key.equals(previousTab)) {
+                    mLastActive.put(key, System.currentTimeMillis());
+                }
             }
         }
 
@@ -141,11 +209,11 @@ public class AiTabPoolManager {
             mPageLoaded.put(tabKey, false);
             if (action != null) mPendingActions.put(tabKey, action);
             String url = mSavedUrls.get(tabKey);
-            wv.loadUrl(url != null ? url : mDefaultUrls.get(tabKey));
+            wv.loadUrl((url != null && isUrlMatchingTabApp(tabKey, url)) ? url : mDefaultUrls.get(tabKey));
             return;
         }
 
-        if (Boolean.TRUE.equals(mPageLoaded.get(tabKey))) {
+        if (Boolean.TRUE.equals(mPageLoaded.get(tabKey)) && isUrlMatchingTabApp(tabKey, wv.getUrl())) {
             if (action != null) action.onReady(wv);
         } else if (action != null) {
             mPendingActions.put(tabKey, action);
@@ -156,7 +224,122 @@ public class AiTabPoolManager {
     private WebView createWebView(final String tabKey) {
         WebView wv = new WebView(mActivity);
         wv.setBackgroundColor(Color.parseColor("#0D1117"));
+        wv.setFocusable(true);
+        wv.setFocusableInTouchMode(true);
 
+        configureCommonSettings(wv);
+        wv.addJavascriptInterface(mJsBridge, "TermuxAIBridge");
+
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request != null && request.getUrl() != null ? request.getUrl().toString() : null;
+                if (url == null) return false;
+                if (isAllowedInWebView(url)) {
+                    return false;
+                }
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    mActivity.startActivity(i);
+                } catch (Exception ignored) {}
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url == null) return;
+                if ("about:blank".equals(url)) {
+                    view.clearHistory();
+                    return;
+                }
+
+                CookieManager.getInstance().flush();
+
+                if (isUrlMatchingTabApp(tabKey, url)) {
+                    mSavedUrls.put(tabKey, url);
+                    mPageLoaded.put(tabKey, true);
+                    view.evaluateJavascript(AiDomScriptRegistry.getObserverBootstrapJs(tabKey), null);
+
+                    final OnPageReadyAction pending = mPendingActions.remove(tabKey);
+                    if (pending != null) {
+                        cancelScheduledReady(tabKey);
+                        Runnable r = () -> {
+                            mScheduledReadyRunnables.remove(tabKey);
+                            if (!Boolean.TRUE.equals(mSleeping.get(tabKey)) && mWebViews.get(tabKey) == view) {
+                                pending.onReady(view);
+                            }
+                        };
+                        mScheduledReadyRunnables.put(tabKey, r);
+                        mHandler.postDelayed(r, 1200);
+                    }
+                }
+            }
+        });
+
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+                    return false;
+                }
+                closePopupWebView();
+
+                WebView popup = new WebView(mActivity);
+                popup.setBackgroundColor(Color.parseColor("#0D1117"));
+                popup.setFocusable(true);
+                popup.setFocusableInTouchMode(true);
+                configureCommonSettings(popup);
+
+                popup.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                        String u = req != null && req.getUrl() != null ? req.getUrl().toString() : null;
+                        if (u != null && !isAllowedInWebView(u)) {
+                            try {
+                                mActivity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u)));
+                            } catch (Exception ignored) {}
+                            closePopupWebView();
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView v, String u) {
+                        super.onPageFinished(v, u);
+                        CookieManager.getInstance().flush();
+                    }
+                });
+
+                popup.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public void onCloseWindow(WebView window) {
+                        closePopupWebView();
+                    }
+                });
+
+                mPopupWebView = popup;
+                mContainer.addView(popup, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ));
+                popup.requestFocus();
+
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popup);
+                resultMsg.sendToTarget();
+                return true;
+            }
+        });
+
+        mSleeping.put(tabKey, false);
+        return wv;
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureCommonSettings(WebView wv) {
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -168,57 +351,26 @@ public class AiTabPoolManager {
         s.setUseWideViewPort(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
-        wv.addJavascriptInterface(mJsBridge, "TermuxAIBridge");
+    }
 
-        wv.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return false;
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                if (url == null || "about:blank".equals(url)) return;
-
-                mSavedUrls.put(tabKey, url);
-                mPageLoaded.put(tabKey, true);
-                CookieManager.getInstance().flush();
-
-                view.evaluateJavascript(AiDomScriptRegistry.getObserverBootstrapJs(tabKey), null);
-
-                final OnPageReadyAction pending = mPendingActions.remove(tabKey);
-                if (pending != null) {
-                    mHandler.postDelayed(() -> pending.onReady(view), 1200);
-                }
-            }
-        });
-
-        wv.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                WebView tmp = new WebView(mActivity);
-                tmp.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                        view.loadUrl(req.getUrl().toString());
-                        return true;
-                    }
-                });
-                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
-                transport.setWebView(tmp);
-                resultMsg.sendToTarget();
-                return true;
-            }
-        });
-
-        mSleeping.put(tabKey, false);
-        return wv;
+    public void closePopupWebView() {
+        if (mPopupWebView != null) {
+            try {
+                mContainer.removeView(mPopupWebView);
+                mPopupWebView.stopLoading();
+                mPopupWebView.destroy();
+            } catch (Exception ignored) {}
+            mPopupWebView = null;
+        }
     }
 
     public void stopActiveGeneration() {
+        mPendingActions.clear();
+        for (Runnable r : mScheduledReadyRunnables.values()) {
+            mHandler.removeCallbacks(r);
+        }
+        mScheduledReadyRunnables.clear();
         WebView wv = mWebViews.get(mActiveTab);
         if (wv != null) {
             wv.evaluateJavascript(AiDomScriptRegistry.getStopGenerationJs(), null);
@@ -249,20 +401,34 @@ public class AiTabPoolManager {
 
     private void deepSleepTab(String key, WebView wv) {
         if (wv == null || Boolean.TRUE.equals(mSleeping.get(key))) return;
+        cancelScheduledReady(key);
+        mPendingActions.remove(key);
         String current = wv.getUrl();
-        if (current != null && !"about:blank".equals(current)) {
+        if (current != null && isUrlMatchingTabApp(key, current)) {
             mSavedUrls.put(key, current);
         }
         wv.stopLoading();
         wv.loadUrl("about:blank");
-        wv.clearHistory();
         wv.onPause();
         wv.setVisibility(View.GONE);
         mSleeping.put(key, true);
         mPageLoaded.put(key, false);
     }
 
+    private void cancelScheduledReady(String tabKey) {
+        Runnable r = mScheduledReadyRunnables.remove(tabKey);
+        if (r != null) mHandler.removeCallbacks(r);
+    }
+
     public boolean canActiveGoBack() {
+        if (mPopupWebView != null) {
+            if (mPopupWebView.canGoBack()) {
+                mPopupWebView.goBack();
+            } else {
+                closePopupWebView();
+            }
+            return true;
+        }
         WebView wv = mWebViews.get(mActiveTab);
         if (wv != null && wv.canGoBack()) {
             wv.goBack();
@@ -274,6 +440,7 @@ public class AiTabPoolManager {
     public void onResume() {
         WebView wv = mWebViews.get(mActiveTab);
         if (wv != null) wv.onResume();
+        if (mPopupWebView != null) mPopupWebView.onResume();
     }
 
     public void onStop() {
@@ -287,7 +454,12 @@ public class AiTabPoolManager {
 
     public void onDestroy() {
         mHandler.removeCallbacks(mSleepSweeper);
+        for (Runnable r : mScheduledReadyRunnables.values()) {
+            mHandler.removeCallbacks(r);
+        }
+        mScheduledReadyRunnables.clear();
         mPendingActions.clear();
+        closePopupWebView();
         for (WebView wv : mWebViews.values()) {
             if (wv != null) {
                 wv.removeJavascriptInterface("TermuxAIBridge");

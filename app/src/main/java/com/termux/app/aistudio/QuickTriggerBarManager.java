@@ -23,14 +23,14 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Mengelola Quick-Trigger Bar (pintasan skrip seperti hzsmart, UUpdate, MVupdate, dll.)
- * yang sinkron otomatis dengan filesystem Termux: jika file/folder asli dihapus,
- * tombol otomatis menghilang dari bar.
+ * Mengelola Quick-Trigger Bar (pintasan skrip seperti hzsmart, UUpdate, MVupdate, dll.).
  */
 public class QuickTriggerBarManager {
 
@@ -56,6 +56,7 @@ public class QuickTriggerBarManager {
     private final SharedPreferences mPrefs;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final List<FileObserver> mObservers = new ArrayList<>();
+    private final Set<String> mWatchedDirs = new HashSet<>();
 
     private final Runnable mDebouncedRefresh = this::refreshTriggers;
 
@@ -64,12 +65,12 @@ public class QuickTriggerBarManager {
         this.mContainer = container;
         this.mPrefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
-        setupFileObservers();
+        ensureFileObservers();
         refreshTriggers();
     }
 
     @SuppressWarnings("deprecation")
-    private void setupFileObservers() {
+    public void ensureFileObservers() {
         String homePath = TermuxConstants.TERMUX_HOME_DIR_PATH;
         String[] watchDirs = new String[] {
             homePath,
@@ -78,6 +79,7 @@ public class QuickTriggerBarManager {
             homePath + "/tools"
         };
         for (String dirPath : watchDirs) {
+            if (mWatchedDirs.contains(dirPath)) continue;
             File d = new File(dirPath);
             if (!d.exists() || !d.isDirectory()) continue;
             FileObserver obs = new FileObserver(dirPath,
@@ -90,10 +92,12 @@ public class QuickTriggerBarManager {
             };
             obs.startWatching();
             mObservers.add(obs);
+            mWatchedDirs.add(dirPath);
         }
     }
 
     public void refreshTriggers() {
+        ensureFileObservers();
         if (mContainer == null) return;
         mContainer.removeAllViews();
 
@@ -105,9 +109,9 @@ public class QuickTriggerBarManager {
         }
 
         String homePath = TermuxConstants.TERMUX_HOME_DIR_PATH;
-        scanExecutableDir(new File(homePath, "bin"), "~/bin/", merged);
-        scanExecutableDir(new File(homePath, "scripts"), "~/scripts/", merged);
-        scanExecutableDir(new File(homePath, "tools"), "~/tools/", merged);
+        scanExecutableDir(new File(homePath, "bin"), "$HOME/bin/", merged);
+        scanExecutableDir(new File(homePath, "scripts"), "$HOME/scripts/", merged);
+        scanExecutableDir(new File(homePath, "tools"), "$HOME/tools/", merged);
         scanHomeTopLevel(new File(homePath), merged);
 
         if (merged.isEmpty()) {
@@ -125,6 +129,11 @@ public class QuickTriggerBarManager {
         }
     }
 
+    private static String shellQuotePath(String prefix, String name) {
+        String escaped = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`");
+        return "\"" + prefix + escaped + "\"";
+    }
+
     private void scanExecutableDir(File dir, String cmdPrefix, Map<String, TriggerItem> target) {
         if (dir == null || !dir.isDirectory()) return;
         File[] files = dir.listFiles();
@@ -133,15 +142,21 @@ public class QuickTriggerBarManager {
         for (File f : files) {
             if (!f.isFile() || f.getName().startsWith(".")) continue;
             String name = f.getName();
+            boolean isPy = name.endsWith(".py");
+            boolean isSh = name.endsWith(".sh");
+            if (!isPy && !isSh && !f.canExecute()) continue;
+
             String key = name.toLowerCase();
             if (target.containsKey(key)) continue;
+
+            String quoted = shellQuotePath(cmdPrefix, name);
             String cmd;
-            if (name.endsWith(".py")) {
-                cmd = "python " + cmdPrefix + name;
-            } else if (name.endsWith(".sh")) {
-                cmd = "bash " + cmdPrefix + name;
+            if (isPy) {
+                cmd = "python " + quoted;
+            } else if (isSh) {
+                cmd = "bash " + quoted;
             } else {
-                cmd = cmdPrefix + name;
+                cmd = quoted;
             }
             target.put(key, new TriggerItem(name, cmd, f.getAbsolutePath(), false));
         }
@@ -159,17 +174,18 @@ public class QuickTriggerBarManager {
             String key = name.toLowerCase();
             if (target.containsKey(key)) continue;
 
+            String quoted = shellQuotePath("$HOME/", name);
             if (f.isDirectory()) {
-                target.put(key, new TriggerItem("cd " + name, "cd ~/" + name + " && ls", f.getAbsolutePath(), false));
+                target.put(key, new TriggerItem("cd " + name, "cd " + quoted + " && ls", f.getAbsolutePath(), false));
                 added++;
             } else if (name.endsWith(".sh")) {
-                target.put(key, new TriggerItem(name, "bash ~/" + name, f.getAbsolutePath(), false));
+                target.put(key, new TriggerItem(name, "bash " + quoted, f.getAbsolutePath(), false));
                 added++;
             } else if (name.endsWith(".py")) {
-                target.put(key, new TriggerItem(name, "python ~/" + name, f.getAbsolutePath(), false));
+                target.put(key, new TriggerItem(name, "python " + quoted, f.getAbsolutePath(), false));
                 added++;
             } else if (f.canExecute()) {
-                target.put(key, new TriggerItem(name, "~/" + name, f.getAbsolutePath(), false));
+                target.put(key, new TriggerItem(name, quoted, f.getAbsolutePath(), false));
                 added++;
             }
             if (added >= 20) break;
@@ -220,8 +236,8 @@ public class QuickTriggerBarManager {
 
     private void executeTriggerCommand(String command, String label) {
         TerminalSession session = mActivity.getCurrentSession();
-        if (session == null || !session.isRunning()) {
-            mActivity.showToast("Sesi Termux belum aktif.", false);
+        if (session == null || !session.isRunning() || session.getPid() <= 0) {
+            mActivity.showToast("Sesi Termux belum siap.", false);
             return;
         }
         session.write(command + "\n");
@@ -366,6 +382,7 @@ public class QuickTriggerBarManager {
             } catch (Exception ignored) {}
         }
         mObservers.clear();
+        mWatchedDirs.clear();
     }
 
     private int dp(int value) {

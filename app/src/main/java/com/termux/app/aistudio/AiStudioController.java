@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -25,9 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Controller utama (Facade) yang menghubungkan TermuxActivity dengan seluruh subsistem
- * Termux AI Studio: Unified Chat, Multi-AI WebView Auto-Sleep, Quick-Trigger Bar,
- * Role Router, dan Mission Orchestrator.
+ * Controller utama (Facade) Termux AI Studio (v3 Audited).
  */
 public class AiStudioController implements MissionOrchestrator.UiCallback {
 
@@ -72,11 +71,22 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         this.mOrchestrator = new MissionOrchestrator(activity, mRouter, mContextScanner, mChatView, this);
         this.mBridge = new AiTerminalBridge(activity, mOrchestrator);
         this.mTabPool = new AiTabPoolManager(activity, webViewContainer, mBridge);
+        this.mBridge.setOriginValidator(mTabPool::isActiveUrlTrustedForBridge);
         this.mOrchestrator.attachEngines(mTabPool, mBridge);
 
         bindViews();
         updateSidangButtonVisual();
         setWebViewMode(false);
+    }
+
+    public boolean isShowingWebView() {
+        return mShowingWeb && !mIsCollapsed;
+    }
+
+    public void onBootstrapReady() {
+        mTriggerBar.ensureFileObservers();
+        mTriggerBar.refreshTriggers();
+        mContextScanner.invalidatePackageCache();
     }
 
     private void bindViews() {
@@ -95,6 +105,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
 
         if (mBtnViewChat != null) mBtnViewChat.setOnClickListener(v -> setWebViewMode(false));
         if (mBtnViewWeb != null) mBtnViewWeb.setOnClickListener(v -> {
+            if (mIsCollapsed) toggleCollapseTopPanel();
             setWebViewMode(true);
             mTabPool.wakeAndRun(mTabPool.getActiveTab(), false, null);
         });
@@ -180,7 +191,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             mChatScroll.setVisibility(showWeb ? View.GONE : View.VISIBLE);
         }
         if (mWebTabStrip != null) {
-            mWebTabStrip.setVisibility(showWeb ? View.VISIBLE : View.GONE);
+            mWebTabStrip.setVisibility((showWeb && !mIsCollapsed) ? View.VISIBLE : View.GONE);
         }
         if (mBtnViewChat != null) {
             mBtnViewChat.setTextColor(Color.parseColor(showWeb ? "#9AA5B1" : "#4FD1C5"));
@@ -188,9 +199,46 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         if (mBtnViewWeb != null) {
             mBtnViewWeb.setTextColor(Color.parseColor(showWeb ? "#4FD1C5" : "#9AA5B1"));
         }
+
+        applySplitWeights();
+
         if (showWeb) {
+            if (mActivity.getTerminalView() != null) {
+                mActivity.getTerminalView().clearFocus();
+            }
             updateWebTabHighlight(mTabPool.getActiveTab());
         }
+    }
+
+    private void applySplitWeights() {
+        if (mTopPanel == null || mTerminalContainer == null || mWorkspaceStack == null) return;
+        LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) mTopPanel.getLayoutParams();
+        LinearLayout.LayoutParams termLp = (LinearLayout.LayoutParams) mTerminalContainer.getLayoutParams();
+
+        if (mIsCollapsed) {
+            mWorkspaceStack.setVisibility(View.GONE);
+            if (mWebTabStrip != null) mWebTabStrip.setVisibility(View.GONE);
+            topLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            topLp.weight = 0f;
+            termLp.height = 0;
+            termLp.weight = 100f;
+            if (mBtnCollapse != null) mBtnCollapse.setText("▼");
+        } else {
+            mWorkspaceStack.setVisibility(View.VISIBLE);
+            if (mWebTabStrip != null) mWebTabStrip.setVisibility(mShowingWeb ? View.VISIBLE : View.GONE);
+            topLp.height = 0;
+            termLp.height = 0;
+            if (mShowingWeb) {
+                topLp.weight = 80f;
+                termLp.weight = 20f;
+            } else {
+                topLp.weight = 45f;
+                termLp.weight = 55f;
+            }
+            if (mBtnCollapse != null) mBtnCollapse.setText("▲");
+        }
+        mTopPanel.setLayoutParams(topLp);
+        mTerminalContainer.setLayoutParams(termLp);
     }
 
     private void updateWebTabHighlight(String activeTab) {
@@ -210,27 +258,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private void toggleCollapseTopPanel() {
         if (mTopPanel == null || mTerminalContainer == null || mWorkspaceStack == null) return;
         mIsCollapsed = !mIsCollapsed;
-
-        LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) mTopPanel.getLayoutParams();
-        LinearLayout.LayoutParams termLp = (LinearLayout.LayoutParams) mTerminalContainer.getLayoutParams();
-
-        if (mIsCollapsed) {
-            mWorkspaceStack.setVisibility(View.GONE);
-            if (mWebTabStrip != null) mWebTabStrip.setVisibility(View.GONE);
-            topLp.height = dp(34);
-            topLp.weight = 0f;
-            termLp.weight = 100f;
-            if (mBtnCollapse != null) mBtnCollapse.setText("▼");
-        } else {
-            mWorkspaceStack.setVisibility(View.VISIBLE);
-            if (mWebTabStrip != null) mWebTabStrip.setVisibility(mShowingWeb ? View.VISIBLE : View.GONE);
-            topLp.height = 0;
-            topLp.weight = 45f;
-            termLp.weight = 55f;
-            if (mBtnCollapse != null) mBtnCollapse.setText("▲");
-        }
-        mTopPanel.setLayoutParams(topLp);
-        mTerminalContainer.setLayoutParams(termLp);
+        applySplitWeights();
     }
 
     private void showModelAndSidangDialog() {
@@ -297,6 +325,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 mActivity.showToast("Konfigurasi model & sidang disimpan.", false);
             })
             .setNeutralButton("Scan Akun", (d, w) -> {
+                if (mIsCollapsed) toggleCollapseTopPanel();
                 setWebViewMode(true);
                 mTabPool.wakeAndRun(AiTabPoolManager.TAB_GEMINI, false, wv ->
                     wv.evaluateJavascript(AiDomScriptRegistry.getModelScannerJs(AiTabPoolManager.TAB_GEMINI), null)
@@ -365,6 +394,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     }
 
     public void onDestroy() {
+        mOrchestrator.destroy();
         mTriggerBar.destroy();
         mBridge.destroy();
         mTabPool.onDestroy();

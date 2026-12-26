@@ -35,7 +35,9 @@ public class RoleRouterEngine {
     }
 
     public void setPlannerModel(String model) {
-        mPrefs.edit().putString(KEY_PLANNER_MODEL, model).apply();
+        if (model != null && !model.trim().isEmpty()) {
+            mPrefs.edit().putString(KEY_PLANNER_MODEL, model.trim()).apply();
+        }
     }
 
     public String getExecutorModel() {
@@ -43,7 +45,9 @@ public class RoleRouterEngine {
     }
 
     public void setExecutorModel(String model) {
-        mPrefs.edit().putString(KEY_EXECUTOR_MODEL, model).apply();
+        if (model != null && !model.trim().isEmpty()) {
+            mPrefs.edit().putString(KEY_EXECUTOR_MODEL, model.trim()).apply();
+        }
     }
 
     public boolean isSidangModeEnabled() {
@@ -93,10 +97,14 @@ public class RoleRouterEngine {
         if (models == null || models.isEmpty()) return;
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < models.size(); i++) {
-            if (i > 0) sb.append("||");
-            sb.append(models.get(i));
+            String item = models.get(i);
+            if (item == null || item.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append("||");
+            sb.append(item.trim());
         }
-        mPrefs.edit().putString(KEY_DETECTED_MODELS, sb.toString()).apply();
+        if (sb.length() > 0) {
+            mPrefs.edit().putString(KEY_DETECTED_MODELS, sb.toString()).apply();
+        }
     }
 
     public List<String> getAvailableGeminiModels() {
@@ -108,7 +116,9 @@ public class RoleRouterEngine {
 
         String saved = mPrefs.getString(KEY_DETECTED_MODELS, "");
         if (!saved.isEmpty()) {
-            set.addAll(Arrays.asList(saved.split("\\|\\|")));
+            for (String m : Arrays.asList(saved.split("\\|\\|"))) {
+                if (m != null && !m.trim().isEmpty()) set.add(m.trim());
+            }
         }
         return new ArrayList<>(set);
     }

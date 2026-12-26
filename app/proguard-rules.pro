@@ -10,3 +10,10 @@
 -dontobfuscate
 #-renamesourcefileattribute SourceFile
 #-keepattributes SourceFile,LineNumberTable
+
+
+# Termux AI Studio WebView JS Bridge
+-keepattributes JavascriptInterface
+-keepclassmembers class com.termux.app.aistudio.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

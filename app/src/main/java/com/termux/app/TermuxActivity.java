@@ -259,12 +259,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void onDestroy() {
         super.onDestroy();
         Logger.logDebug(LOG_TAG, "onDestroy");
-        if (mIsInvalidState) return;
 
+        // Selalu bersihkan AiStudioController meskipun mIsInvalidState == true (cegah kebocoran FileObserver/WebView)
         if (mAiStudioController != null) {
             mAiStudioController.onDestroy();
             mAiStudioController = null;
         }
+
+        if (mIsInvalidState) return;
 
         if (mTermuxService != null) {
             mTermuxService.unsetTermuxTerminalSessionClient();
@@ -306,6 +308,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                             launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                         }
                         mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                        if (mAiStudioController != null) {
+                            mAiStudioController.onBootstrapReady();
+                        }
                     } catch (WindowManager.BadTokenException e) {
                         // Activity finished - ignore.
                     }
@@ -319,6 +324,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 mTermuxTerminalSessionActivityClient.addNewSession(isFailSafe, null);
             } else {
                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
+            }
+            if (mAiStudioController != null) {
+                mAiStudioController.onBootstrapReady();
             }
         }
 

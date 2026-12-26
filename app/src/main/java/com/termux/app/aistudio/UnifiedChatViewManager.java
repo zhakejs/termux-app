@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -14,8 +16,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Mengelola 1 Jendela Percakapan Gabungan (Unified Chat Room)
- * sehingga semua pesan Boss, Planner, Sidang Koreksi AI, dan status Terminal tampil rapi di 1 tempat.
+ * Mengelola 1 Jendela Percakapan Gabungan (Unified Chat Room) — aman dipanggil dari thread mana pun.
  */
 public class UnifiedChatViewManager {
 
@@ -24,6 +25,7 @@ public class UnifiedChatViewManager {
     private final Context mContext;
     private final ScrollView mScrollView;
     private final LinearLayout mContainer;
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat mTimeFormat = new SimpleDateFormat("HH:mm", Locale.US);
 
     public UnifiedChatViewManager(Context context, ScrollView scrollView, LinearLayout container) {
@@ -58,7 +60,11 @@ public class UnifiedChatViewManager {
         addBubble(senderTag, text, "#2D161A", "#FC8181", false);
     }
 
-    private void addBubble(String sender, String body, String bgHex, String accentHex, boolean monospace) {
+    private void addBubble(final String sender, final String body, final String bgHex, final String accentHex, final boolean monospace) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mMainHandler.post(() -> addBubble(sender, body, bgHex, accentHex, monospace));
+            return;
+        }
         if (mContainer == null) return;
 
         if (mContainer.getChildCount() >= MAX_BUBBLES) {

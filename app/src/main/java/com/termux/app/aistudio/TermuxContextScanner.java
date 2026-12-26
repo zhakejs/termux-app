@@ -14,7 +14,7 @@ import java.util.List;
 
 /**
  * Memindai kondisi Termux terbaru (riwayat perintah, isi folder lokal, dan paket terpasang)
- * agar AI selalu paham apa yang sudah diinput dan apa yang sudah terinstal.
+ * secara aman untuk dipanggil dari background thread.
  */
 public class TermuxContextScanner {
 
@@ -25,8 +25,8 @@ public class TermuxContextScanner {
     };
 
     private final TermuxActivity mActivity;
-    private String mCachedToolsSummary = "";
-    private long mLastPackageScanTime = 0L;
+    private volatile String mCachedToolsSummary = "";
+    private volatile long mLastPackageScanTime = 0L;
 
     public TermuxContextScanner(TermuxActivity activity) {
         this.mActivity = activity;
@@ -50,11 +50,13 @@ public class TermuxContextScanner {
         }
 
         long now = System.currentTimeMillis();
-        if (mCachedToolsSummary.isEmpty() || (now - mLastPackageScanTime) > PACKAGE_CACHE_TTL_MS) {
-            mCachedToolsSummary = scanInstalledTools();
+        String cached = mCachedToolsSummary;
+        if (cached.isEmpty() || (now - mLastPackageScanTime) > PACKAGE_CACHE_TTL_MS) {
+            cached = scanInstalledTools();
+            mCachedToolsSummary = cached;
             mLastPackageScanTime = now;
         }
-        sb.append("Tool & Paket Terpasang: ").append(mCachedToolsSummary).append("\n");
+        sb.append("Tool & Paket Terpasang: ").append(cached).append("\n");
 
         String history = readTailHistory(new File(homePath, ".bash_history"), 15);
         if (!history.isEmpty()) {
