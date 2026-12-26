@@ -19,7 +19,7 @@ on:
       extra_packages:
         description: "Paket tambahan ditanam ke bootstrap (pisahkan koma)"
         required: false
-        default: "git,python,curl,openssh,jq,nano"
+        default: "git,python,openssh,jq,nano"
         type: string
 
 permissions:
@@ -86,6 +86,7 @@ jobs:
               f.write(content)
           PYEOF
           grep -nE "TERMUX_APP_PACKAGE|TERMUX_BASE_DIR|TERMUX_PREFIX" scripts/properties.sh
+          find packages -name "build.sh" -exec sed -i "s|http://download.savannah.gnu.org/releases|https://download-mirror.savannah.gnu.org/releases|g; s|https://download.savannah.gnu.org/releases|https://download-mirror.savannah.gnu.org/releases|g" {} +
 
       - name: Kompilasi Bootstrap dari Source (${{ matrix.arch }})
         working-directory: termux-packages
