@@ -162,6 +162,13 @@ public class AiTerminalBridge {
             }
             return false;
         }
+        TerminalEmulator emu = session.getEmulator();
+        if (emu != null && emu.isAlternateBufferActive()) {
+            if (mListener != null) {
+                mListener.onTerminalStatus("ALT_BUF", "Terminal sedang di editor layar penuh (nano/vim). Keluar dulu agar file aman.");
+            }
+            return false;
+        }
 
         mKilled.set(false);
         cancelPoll();

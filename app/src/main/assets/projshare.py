@@ -122,7 +122,7 @@ def cmd_send(args):
 
         def do_GET(self):
             req_pin = self.headers.get("X-Pin", "")
-            if req_pin != pin:
+            if not secrets.compare_digest(req_pin, pin):
                 self.send_response(403)
                 self.end_headers()
                 self.wfile.write(b"PIN salah")
@@ -271,7 +271,9 @@ def cmd_recv(args):
     out_dir = Path(args.out).resolve() / proj_name
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    tmp_zip = Path(tempfile.mktemp(suffix=".zip", prefix="projshare_dl_"))
+    _tf = tempfile.NamedTemporaryFile(delete=False, suffix=".zip", prefix="projshare_dl_")
+    _tf.close()
+    tmp_zip = Path(_tf.name)
     print(f"[projshare] Mengunduh '{proj_name}' ({meta['size']/1024:.1f} KB)...", flush=True)
     h = hashlib.sha256()
     try:
@@ -296,7 +298,7 @@ def cmd_recv(args):
     with zipfile.ZipFile(tmp_zip, "r") as zf:
         for member in zf.infolist():
             dest = (out_dir / member.filename).resolve()
-            if not str(dest).startswith(str(out_dir)):
+            if os.path.commonpath([str(out_dir), str(dest)]) != str(out_dir):
                 continue
             zf.extract(member, out_dir)
     tmp_zip.unlink(missing_ok=True)

@@ -164,6 +164,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Inisialisasi Termux AI Studio Controller
         mAiStudioController = new AiStudioController(this);
+        if (mTermuxActivityRootView != null) {
+            mTermuxActivityRootView.post(() -> {
+                if (mAiStudioController != null) mAiStudioController.handleIncomingIntent(getIntent());
+            });
+        }
 
         registerForContextMenu(mTerminalView);
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
@@ -647,9 +652,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (mAiStudioController != null) {
+            mAiStudioController.handleIncomingIntent(intent);
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: " + resultCode + ", data: " + IntentUtils.getIntentString(data));
+        if (mAiStudioController != null && mAiStudioController.handleActivityResult(requestCode, resultCode, data)) {
+            return;
+        }
         if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
             requestStoragePermission(true);
         }

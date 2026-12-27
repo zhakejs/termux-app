@@ -27,6 +27,7 @@ public class UnifiedChatViewManager {
     private final LinearLayout mContainer;
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat mTimeFormat = new SimpleDateFormat("HH:mm", Locale.US);
+    private AiVoiceEngine mVoiceEngine;
 
     public UnifiedChatViewManager(Context context, ScrollView scrollView, LinearLayout container) {
         this.mContext = context;
@@ -34,6 +35,10 @@ public class UnifiedChatViewManager {
         this.mContainer = container;
 
         addSystemMessage("Termux AI Studio siap. Ketuk [Web/Login] di atas untuk login akun AI pertama kali, lalu ketik Perintah Boss di bawah.");
+    }
+
+    public void setVoiceEngine(AiVoiceEngine voiceEngine) {
+        this.mVoiceEngine = voiceEngine;
     }
 
     public void addBossMessage(String text) {
@@ -46,6 +51,7 @@ public class UnifiedChatViewManager {
             display = display.substring(0, 1600) + "\n... (dipotong untuk hemat layar)";
         }
         addBubble(senderTag, display, "#161E2E", accentHex, false);
+        if (mVoiceEngine != null) mVoiceEngine.speakAiReply(text);
     }
 
     public void addCodePreviewMessage(String senderTag, String code) {
@@ -107,6 +113,17 @@ public class UnifiedChatViewManager {
 
         mContainer.addView(card);
         scrollToBottom();
+    }
+
+    public void clearMessages() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mMainHandler.post(this::clearMessages);
+            return;
+        }
+        if (mContainer != null) {
+            mContainer.removeAllViews();
+            addSystemMessage("Chat AI dibersihkan. Siap menerima Perintah Boss baru.");
+        }
     }
 
     public void scrollToBottom() {

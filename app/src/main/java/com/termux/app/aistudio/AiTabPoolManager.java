@@ -357,7 +357,7 @@ public class AiTabPoolManager {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
     }
 
@@ -469,6 +469,7 @@ public class AiTabPoolManager {
         closePopupWebView();
         for (WebView wv : mWebViews.values()) {
             if (wv != null) {
+                try { mContainer.removeView(wv); } catch (Exception ignored) {}
                 wv.removeJavascriptInterface("TermuxAIBridge");
                 wv.stopLoading();
                 wv.destroy();

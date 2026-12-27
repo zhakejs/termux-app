@@ -60,6 +60,14 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/termux/termux-packages.git termux-packages
 
+      - name: Pulihkan Cache Paket .deb (Hemat Waktu)
+        uses: actions/cache/restore@v4
+        with:
+          path: termux-packages/output
+          key: deb-cache-${{ matrix.arch }}-v1-${{ github.run_id }}
+          restore-keys: |
+            deb-cache-${{ matrix.arch }}-v1-
+
       - name: Patch Package Prefix ke com.termux.aistudio & Mirror Savannah
         working-directory: termux-packages
         run: |
@@ -90,7 +98,8 @@ jobs:
             -e "s|http://download.savannah.gnu.org/releases|https://download-mirror.savannah.gnu.org/releases|g" \
             -e "s|https://download.savannah.gnu.org/releases|https://download-mirror.savannah.gnu.org/releases|g" \
             -e "s|http://download.savannah.nongnu.org/releases|https://download-mirror.savannah.nongnu.org/releases|g" \
-            -e "s|https://download.savannah.nongnu.org/releases|https://download-mirror.savannah.nongnu.org/releases|g" {} +
+            -e "s|https://download.savannah.nongnu.org/releases|https://download-mirror.savannah.nongnu.org/releases|g" \
+            -e "s|https://nano-editor.org/dist/latest/|https://ftp.gnu.org/gnu/nano/|g" {} +
 
       - name: Kompilasi Bootstrap dari Source (${{ matrix.arch }})
         working-directory: termux-packages
@@ -110,6 +119,13 @@ jobs:
           ls -lh "bootstrap-${TARGET_ARCH}.zip"
           sha256sum "bootstrap-${TARGET_ARCH}.zip" > "bootstrap-${TARGET_ARCH}.zip.sha256"
           cat "bootstrap-${TARGET_ARCH}.zip.sha256"
+
+      - name: Simpan Cache Paket .deb (Tetap Jalan Meski Gagal)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: termux-packages/output
+          key: deb-cache-${{ matrix.arch }}-v1-${{ github.run_id }}
 
       - name: Upload Artifact Bootstrap (${{ matrix.arch }})
         uses: actions/upload-artifact@v4

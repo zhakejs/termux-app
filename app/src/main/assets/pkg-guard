@@ -47,7 +47,13 @@ case "${1:-status}" in
     ;;
   wrap)
     tool="$2"; shift 2
-    sub="${1:-}"
+    sub=""
+    for arg in "$@"; do
+      case "$arg" in
+        -*) continue ;;
+        *) sub="$arg"; break ;;
+      esac
+    done
     if [ "$mode" = "on" ]; then
       case "$sub" in
         install|i|in|upgrade|up|upg|full-upgrade|dist-upgrade|reinstall)

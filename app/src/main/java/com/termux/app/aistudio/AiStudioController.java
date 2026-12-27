@@ -1,22 +1,32 @@
 package com.termux.app.aistudio;
 
+import android.app.Activity;
 import android.app.AlertDialog;
+import android.speech.RecognizerIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.PopupMenu;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.BufferedReader;
-import java.io.FileReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileReader;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
@@ -49,6 +59,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private final MissionOrchestrator mOrchestrator;
     private final AiTerminalBridge mBridge;
     private final AiTabPoolManager mTabPool;
+    private final AiVoiceEngine mVoiceEngine;
 
     private LinearLayout mTopPanel;
     private FrameLayout mTerminalContainer;
@@ -65,7 +76,12 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
 
     private final Map<String, Button> mWebTabButtons = new HashMap<>();
     private boolean mShowingWeb = false;
+    private static final int REQ_VOICE_COMMAND = 9412;
+    private static final int REQ_IMPORT_FILE = 9413;
+    private static final String VAULT_PREFS = "aistudio_cmd_vault";
+    private static final String KEY_VAULT_JSON = "saved_commands_json";
     private boolean mIsCollapsed = false;
+    private int mSplitPreset = 0; // 0=45/55, 1=70/30 (Fokus AI), 2=25/75 (Fokus Terminal)
 
     public AiStudioController(TermuxActivity activity) {
         this.mActivity = activity;
@@ -77,7 +93,9 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         LinearLayout triggerContainer = activity.findViewById(R.id.aistudio_trigger_container);
         FrameLayout webViewContainer = activity.findViewById(R.id.aistudio_webview_container);
 
+        this.mVoiceEngine = new AiVoiceEngine(activity);
         this.mChatView = new UnifiedChatViewManager(activity, chatScroll, chatContainer);
+        this.mChatView.setVoiceEngine(mVoiceEngine);
         this.mTriggerBar = new QuickTriggerBarManager(activity, triggerContainer);
         this.mOrchestrator = new MissionOrchestrator(activity, mRouter, mContextScanner, mChatView, this);
         this.mBridge = new AiTerminalBridge(activity, mOrchestrator);
@@ -149,7 +167,13 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             btnMenu.setOnClickListener(v -> showToolsMenu(v));
         }
 
-        if (mBtnCollapse != null) mBtnCollapse.setOnClickListener(v -> toggleCollapseTopPanel());
+        if (mBtnCollapse != null) {
+            mBtnCollapse.setOnClickListener(v -> toggleCollapseTopPanel());
+            mBtnCollapse.setOnLongClickListener(v -> {
+                cycleSplitPreset();
+                return true;
+            });
+        }
 
         registerWebTabButton(AiTabPoolManager.TAB_GEMINI, R.id.tab_gemini);
         registerWebTabButton(AiTabPoolManager.TAB_DEEPSEEK, R.id.tab_deepseek);
@@ -164,11 +188,23 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             });
         }
 
+        Button btnVoiceIn = mActivity.findViewById(R.id.aistudio_btn_voice_in);
+        if (btnVoiceIn != null) btnVoiceIn.setOnClickListener(v -> startVoiceCommand());
+
         Button btnStart = mActivity.findViewById(R.id.aistudio_btn_start);
-        if (btnStart != null) btnStart.setOnClickListener(v -> submitBossInput());
+        if (btnStart != null) {
+            btnStart.setOnClickListener(v -> submitBossInput());
+            btnStart.setOnLongClickListener(v -> {
+                showBossPresetsDialog();
+                return true;
+            });
+        }
 
         Button btnStop = mActivity.findViewById(R.id.aistudio_btn_stop);
-        if (btnStop != null) btnStop.setOnClickListener(v -> mOrchestrator.stopEverything());
+        if (btnStop != null) btnStop.setOnClickListener(v -> {
+            mVoiceEngine.stop();
+            mOrchestrator.stopEverything();
+        });
 
         if (mBossInput != null) {
             mBossInput.setOnEditorActionListener((v, actionId, event) -> {
@@ -194,6 +230,84 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             mTabPool.wakeAndRun(tabKey, false, null);
             updateWebTabHighlight(tabKey);
         });
+    }
+
+    private void startVoiceCommand() {
+        mVoiceEngine.stop();
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID");
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Ucapkan Perintah Boss...");
+        try {
+            mActivity.startActivityForResult(intent, REQ_VOICE_COMMAND);
+        } catch (Exception e) {
+            mActivity.showToast("Input suara tidak tersedia di perangkat ini.", true);
+        }
+    }
+
+    public void handleIncomingIntent(Intent intent) {
+        AiFileInboxHelper.handleIncomingIntent(mActivity, intent, createInboxCallback());
+    }
+
+    private void openFileImportPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            mActivity.startActivityForResult(intent, REQ_IMPORT_FILE);
+        } catch (Exception e) {
+            mActivity.showToast("Pemilih file tidak tersedia di perangkat ini.", true);
+        }
+    }
+
+    private AiFileInboxHelper.Callback createInboxCallback() {
+        return new AiFileInboxHelper.Callback() {
+            @Override
+            public void runInTerminal(String command) {
+                AiStudioController.this.runInTerminal(command);
+            }
+
+            @Override
+            public void sendToAi(String prompt) {
+                if (mIsCollapsed) toggleCollapseTopPanel();
+                setWebViewMode(false);
+                mOrchestrator.startBossMission(prompt);
+            }
+
+            @Override
+            public void fillBossInput(String text) {
+                if (mIsCollapsed) toggleCollapseTopPanel();
+                setWebViewMode(false);
+                if (mBossInput != null) {
+                    mBossInput.setText(text);
+                    mBossInput.setSelection(text.length());
+                    mBossInput.requestFocus();
+                }
+            }
+        };
+    }
+
+    public boolean handleActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_VOICE_COMMAND) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (results != null && !results.isEmpty()) {
+                    String spoken = results.get(0);
+                    if (spoken != null && !spoken.trim().isEmpty()) {
+                        if (mBossInput != null) mBossInput.setText(spoken.trim());
+                        submitBossInput();
+                    }
+                }
+            }
+            return true;
+        }
+        if (requestCode == REQ_IMPORT_FILE) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                AiFileInboxHelper.importUri(mActivity, data.getData(), createInboxCallback());
+            }
+            return true;
+        }
+        return false;
     }
 
     private void submitBossInput() {
@@ -255,6 +369,12 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             if (mShowingWeb) {
                 topLp.weight = 80f;
                 termLp.weight = 20f;
+            } else if (mSplitPreset == 1) {
+                topLp.weight = 70f;
+                termLp.weight = 30f;
+            } else if (mSplitPreset == 2) {
+                topLp.weight = 25f;
+                termLp.weight = 75f;
             } else {
                 topLp.weight = 45f;
                 termLp.weight = 55f;
@@ -359,6 +479,111 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             .show();
     }
 
+    private void inspectOpenedAppAndAutoFix() {
+        if (!AiAppInspector.hasUsageStatsPermission(mActivity)) {
+            mActivity.showToast("Aktifkan izin 'Akses Penggunaan' untuk Termux AI Studio dulu.", true);
+            try {
+                mActivity.startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+            } catch (Exception ignored) {}
+            return;
+        }
+
+        mActivity.showToast("Memindai APK terakhir yang dibuka & log error...", false);
+        new Thread(() -> {
+            final AiAppInspector.Snapshot snap = AiAppInspector.captureLastOpenedApp(mActivity);
+            mActivity.runOnUiThread(() -> {
+                if (!mActivity.isFinishing()) showInspectAutoFixDialog(snap);
+            });
+        }).start();
+    }
+
+    private void showInspectAutoFixDialog(final AiAppInspector.Snapshot snap) {
+        LinearLayout box = new LinearLayout(mActivity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        TextView info = new TextView(mActivity);
+        String pkgInfo = (snap.packageName == null || snap.packageName.isEmpty())
+            ? "Belum ada APK lain terdeteksi dalam 5 menit terakhir."
+            : "APK: " + snap.appLabel + "\nPaket: " + snap.packageName;
+        String logInfo = snap.hasLogAccess
+            ? "Logcat error: Tertangkap otomatis."
+            : "Logcat sistem: Belum diizinkan (opsional via Shizuku: pm grant com.termux.aistudio android.permission.READ_LOGS)";
+        info.setText(pkgInfo + "\n" + logInfo);
+        box.addView(info);
+
+        final EditText noteIn = new EditText(mActivity);
+        noteIn.setHint("Keluhan/instruksi (misal: tombol crash, benerin skrip)");
+        box.addView(noteIn);
+
+        final CheckBox cbPush = new CheckBox(mActivity);
+        cbPush.setText("Otomatis commit & git push ke GitHub setelah fix");
+        cbPush.setChecked(true);
+        box.addView(cbPush);
+
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Inspeksi APK -> Auto-Fix & GitHub")
+            .setView(box)
+            .setPositiveButton("Analisa & Fix", (d, w) -> {
+                if (mIsCollapsed) toggleCollapseTopPanel();
+                setWebViewMode(false);
+                String note = noteIn.getText().toString().trim();
+                StringBuilder prompt = new StringBuilder();
+                prompt.append("Saya baru saja membuka APK: ")
+                    .append(snap.appLabel)
+                    .append(" (").append(snap.packageName).append(").\n");
+                if (!note.isEmpty()) {
+                    prompt.append("Masalah yang terlihat: ").append(note).append("\n");
+                }
+                if (snap.hasLogAccess) {
+                    prompt.append("\nLOG ERROR ANDROID (logcat):\n```\n")
+                        .append(snap.errorLog).append("\n```\n");
+                }
+                prompt.append("\nTugas: Cek proyek/skrip terkait di Termux, analisa penyebab bug, perbaiki skrip/kodenya secara aman");
+                if (cbPush.isChecked()) {
+                    prompt.append(", lalu jalankan git status, commit dengan pesan jelas, dan git push ke GitHub.");
+                } else {
+                    prompt.append(" (jangan git push dulu, tampilkan diff saja).");
+                }
+                mOrchestrator.startBossMission(prompt.toString());
+            })
+            .setNegativeButton("Batal", null)
+            .show();
+    }
+
+    private void toggleFloatingButton() {
+        Intent svc = new Intent(mActivity, AiStudioFloatingButtonService.class);
+        if (AiStudioFloatingButtonService.isRunning()) {
+            mActivity.stopService(svc);
+            mActivity.showToast("Tombol melayang dimatikan.", false);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(mActivity)) {
+            mActivity.showToast("Aktifkan izin 'Tampilkan di atas aplikasi lain' dulu.", true);
+            try {
+                Intent perm = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + mActivity.getPackageName()));
+                mActivity.startActivity(perm);
+            } catch (Exception ignored) {}
+            return;
+        }
+        try {
+            mActivity.startService(svc);
+            mActivity.showToast("Tombol melayang (>_) aktif. Tahan lama bubble untuk menutup.", false);
+        } catch (Exception e) {
+            mActivity.showToast("Gagal menyalakan tombol melayang: " + e.getMessage(), true);
+        }
+    }
+
+    private void cycleSplitPreset() {
+        mIsCollapsed = false;
+        mSplitPreset = (mSplitPreset + 1) % 3;
+        applySplitWeights();
+        String label = mSplitPreset == 1 ? "Fokus AI (70/30)"
+            : (mSplitPreset == 2 ? "Fokus Terminal (25/75)" : "Seimbang (45/55)");
+        mActivity.showToast("Rasio Layar: " + label, false);
+    }
+
     private File ensureBundledTool(String assetName, String targetName) {
         try {
             File binDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".local/bin");
@@ -393,6 +618,58 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         s.write(cmd + "\n");
     }
 
+    private void copyTerminalLogToClipboard() {
+        String tail = mContextScanner.readTerminalTail(30);
+        if (tail == null || tail.trim().isEmpty()) {
+            mActivity.showToast("Layar terminal masih kosong.", false);
+            return;
+        }
+        ClipboardManager cm = (ClipboardManager) mActivity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Termux Log", tail));
+            mActivity.showToast("30 baris log terminal disalin ke clipboard.", false);
+        }
+    }
+
+    private void analyzeTerminalErrorWithAi() {
+        String tail = mContextScanner.readTerminalTail(25);
+        if (tail == null || tail.trim().isEmpty()) {
+            mActivity.showToast("Tidak ada output terminal untuk dianalisa.", false);
+            return;
+        }
+        if (mIsCollapsed) toggleCollapseTopPanel();
+        setWebViewMode(false);
+        String prompt = "Analisa error/output terminal terakhir ini dan berikan langkah atau perintah perbaikan yang paling aman:\n```\n"
+            + tail + "\n```";
+        mOrchestrator.startBossMission(prompt);
+    }
+
+    private void showBossPresetsDialog() {
+        final String[] labels = new String[] {
+            "Analisa error terminal terakhir",
+            "Cek git status, diff & sarankan commit",
+            "Ringkas struktur proyek & cari potensi bug",
+            "Cek status build GitHub Actions terbaru",
+            "Bersihkan file sementara / cache proyek"
+        };
+        final String[] prompts = new String[] {
+            "Analisa output/error terminal terakhir dan berikan perbaikan paling aman.",
+            "Jalankan git status dan git diff --stat, lalu sarankan pesan commit yang rapi.",
+            "Pindai struktur folder proyek saat ini dan sebutkan potensi bug atau file yang kurang.",
+            "Cek 5 run GitHub Actions terbaru memakai gh run list -L 5 dan rangkum hasilnya.",
+            "Cari file sampah/cache sementara yang aman dibersihkan di proyek ini tanpa menghapus kode inti."
+        };
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Preset Perintah Boss Cepat")
+            .setItems(labels, (d, which) -> {
+                if (mIsCollapsed) toggleCollapseTopPanel();
+                setWebViewMode(false);
+                mOrchestrator.startBossMission(prompts[which]);
+            })
+            .setNegativeButton("Batal", null)
+            .show();
+    }
+
     private void installExtraKeysPreset() {
         try {
             File termuxDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".termux");
@@ -415,9 +692,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                     }
                 }
             }
-            if (!replaced) {
-                sb.append(newLine).append("\n");
-            }
+            if (!replaced) sb.append(newLine).append("\n");
             try (FileOutputStream fos = new FileOutputStream(props)) {
                 fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
             }
@@ -430,38 +705,147 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
 
     private void showToolsMenu(View anchor) {
         PopupMenu pm = new PopupMenu(mActivity, anchor);
-        pm.getMenu().add(0, 1, 0, "Bagi Proyek (Wi-Fi PIN)");
-        pm.getMenu().add(0, 2, 1, "Terima Proyek (Wi-Fi PIN)");
-        pm.getMenu().add(0, 3, 2, "Pasang / Cek pkg-guard");
-        pm.getMenu().add(0, 4, 3, "Pasang Tombol Bawah (≡ & =)");
-        pm.getMenu().add(0, 5, 4, "Jalankan Kode Clipboard");
-        pm.getMenu().add(0, 6, 5, "Sesi & Pengaturan Termux");
+        pm.getMenu().add(0, 17, 0, "Impor File / ZIP ke Termux");
+        pm.getMenu().add(0, 15, 0, "Lihat APK Terbuka -> Fix & Push");
+        pm.getMenu().add(0, 1, 1, "Analisa Error Terminal (AI)");
+        pm.getMenu().add(0, 2, 1, "Salin 30 Baris Log Terminal");
+        pm.getMenu().add(0, 3, 2, "Preset Perintah Boss Cepat");
+        pm.getMenu().add(0, 4, 3, "Brankas Perintah (Snippets)");
+        pm.getMenu().add(0, 5, 4, "Bagi Proyek (Wi-Fi PIN)");
+        pm.getMenu().add(0, 6, 5, "Terima Proyek (Wi-Fi PIN)");
+        pm.getMenu().add(0, 7, 6, "Web Server Lokal (Port 8080)");
+        pm.getMenu().add(0, 8, 7, "Cek Build GitHub Actions");
+        pm.getMenu().add(0, 9, 8, "Ganti Rasio Layar (Split)");
+        pm.getMenu().add(0, 10, 9, "Bersihkan Chat AI");
+        pm.getMenu().add(0, 11, 10, "Jalankan Kode Clipboard");
+        pm.getMenu().add(0, 12, 11, "Pasang / Cek pkg-guard");
+        pm.getMenu().add(0, 13, 12, "Pasang Tombol Bawah (≡ & =)");
+        pm.getMenu().add(0, 14, 13, AiStudioFloatingButtonService.isRunning()
+            ? "Matikan Tombol Melayang (>_)" : "Aktifkan Tombol Melayang (>_)");
+        pm.getMenu().add(0, 16, 14, mVoiceEngine.isEnabled()
+            ? "Suara AI: ON (Ketuk untuk Matikan)" : "Suara AI: OFF (Ketuk untuk Nyalakan)");
         pm.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
-            if (id == 1) {
+            if (id == 17) {
+                openFileImportPicker();
+            } else if (id == 15) {
+                inspectOpenedAppAndAutoFix();
+            } else if (id == 1) {
+                analyzeTerminalErrorWithAi();
+            } else if (id == 2) {
+                copyTerminalLogToClipboard();
+            } else if (id == 3) {
+                showBossPresetsDialog();
+            } else if (id == 4) {
+                showCommandVaultDialog();
+            } else if (id == 5) {
                 if (ensureBundledTool("projshare.py", "projshare") != null) {
                     runInTerminal("python3 ~/.local/bin/projshare send .");
                 } else {
                     mActivity.showToast("Gagal menyiapkan projshare.", true);
                 }
-            } else if (id == 2) {
+            } else if (id == 6) {
                 promptReceiveProject();
-            } else if (id == 3) {
+            } else if (id == 7) {
+                runInTerminal("python3 -m http.server 8080 --bind 0.0.0.0");
+                mActivity.showToast("Server lokal jalan di port 8080 (Ctrl+C untuk stop).", false);
+            } else if (id == 8) {
+                runInTerminal("gh run list -L 5");
+            } else if (id == 9) {
+                cycleSplitPreset();
+            } else if (id == 10) {
+                mChatView.clearMessages();
+            } else if (id == 11) {
+                promptRunClipboardCode();
+            } else if (id == 12) {
                 if (ensureBundledTool("pkg-guard", "pkg-guard") != null) {
                     runInTerminal("bash ~/.local/bin/pkg-guard install-wrappers && bash ~/.local/bin/pkg-guard status");
                 } else {
                     mActivity.showToast("Gagal menyiapkan pkg-guard.", true);
                 }
-            } else if (id == 4) {
+            } else if (id == 13) {
                 installExtraKeysPreset();
-            } else if (id == 5) {
-                promptRunClipboardCode();
-            } else if (id == 6 && mActivity.getDrawer() != null) {
-                mActivity.getDrawer().openDrawer(Gravity.START);
+            } else if (id == 14) {
+                toggleFloatingButton();
+            } else if (id == 16) {
+                boolean on = mVoiceEngine.toggleEnabled();
+                mActivity.showToast(on ? "Suara AI: AKTIF" : "Suara AI: MATI", false);
+                if (on) mVoiceEngine.speakAiReply("Suara Termux AI Studio aktif.");
             }
             return true;
         });
         pm.show();
+    }
+
+    private void showCommandVaultDialog() {
+        SharedPreferences prefs = mActivity.getSharedPreferences(VAULT_PREFS, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_VAULT_JSON, "[]");
+        final List<String> names = new ArrayList<>();
+        final List<String> cmds = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                names.add(o.optString("name", "Perintah"));
+                cmds.add(o.optString("cmd", ""));
+            }
+        } catch (Exception ignored) {}
+
+        if (names.isEmpty()) {
+            names.add("Git Status & Log Ringkas");
+            cmds.add("git status -sb && git log -n 5 --oneline");
+            names.add("Cek IP Wi-Fi / Hotspot");
+            cmds.add("ip -4 -br addr");
+        }
+
+        String[] items = new String[names.size()];
+        for (int i = 0; i < names.size(); i++) {
+            items[i] = names.get(i) + "\n  $ " + cmds.get(i);
+        }
+
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Brankas Perintah Favorit")
+            .setItems(items, (d, which) -> runInTerminal(cmds.get(which)))
+            .setPositiveButton("+ Tambah", (d, w) -> showAddVaultCommandDialog(prefs, raw))
+            .setNegativeButton("Tutup", null)
+            .show();
+    }
+
+    private void showAddVaultCommandDialog(SharedPreferences prefs, String existingJson) {
+        LinearLayout form = new LinearLayout(mActivity);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        final EditText nameIn = new EditText(mActivity);
+        nameIn.setHint("Nama perintah (misal: Push Master)");
+        form.addView(nameIn);
+
+        final EditText cmdIn = new EditText(mActivity);
+        cmdIn.setHint("Isi perintah (misal: git add -A && git push)");
+        form.addView(cmdIn);
+
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Simpan Perintah ke Brankas")
+            .setView(form)
+            .setPositiveButton("Simpan", (d, w) -> {
+                String n = nameIn.getText().toString().trim();
+                String c = cmdIn.getText().toString().trim();
+                if (n.isEmpty() || c.isEmpty()) {
+                    mActivity.showToast("Nama dan perintah wajib diisi.", false);
+                    return;
+                }
+                try {
+                    JSONArray arr = new JSONArray(existingJson);
+                    JSONObject obj = new JSONObject();
+                    obj.put("name", n);
+                    obj.put("cmd", c);
+                    arr.put(obj);
+                    prefs.edit().putString(KEY_VAULT_JSON, arr.toString()).apply();
+                    mActivity.showToast("Disimpan ke Brankas: " + n, false);
+                } catch (Exception ignored) {}
+            })
+            .setNegativeButton("Batal", null)
+            .show();
     }
 
     private void promptReceiveProject() {
@@ -558,6 +942,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         mOrchestrator.destroy();
         mTriggerBar.destroy();
         mBridge.destroy();
+        mVoiceEngine.destroy();
         mTabPool.onDestroy();
     }
 
