@@ -1071,7 +1071,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                     + "    print('[AI Studio] Jembatan Termux belum aktif, buka ulang aplikasi.'); sys.exit(1)\n"
                     + "port, tok = open(cfg).read().strip().split(' ', 1)\n"
                     + "cmd = ' '.join(sys.argv[1:]).strip()\n"
-                    + "msg = (tok + ' OPEN\n') if not cmd else (tok + ' RUN ' + cmd + '\n')\n"
+                    + "msg = (tok + ' OPEN' + chr(10)) if not cmd else (tok + ' RUN ' + cmd + chr(10))\n"
                     + "s = socket.create_connection(('127.0.0.1', int(port)), timeout=5)\n"
                     + "s.sendall(msg.encode('utf-8'))\n"
                     + "resp = s.recv(1024).decode('utf-8', 'ignore').strip()\n"
