@@ -115,11 +115,12 @@ jobs:
             echo "=== CACHE .deb LENGKAP DITEMUKAN! Skip kompilasi, langsung kemas bootstrap ==="
             sed -i 's/build_package "$TERMUX_ARCH" "$package_name"/true # cached deb/' scripts/build-bootstraps.sh
           fi
+          sed -i 's|"$TERMUX_PACKAGES_DIRECTORY/"|"$TERMUX_PACKAGES_DIRECTORY/output/"|' scripts/build-bootstraps.sh
           echo "Menjalankan: ${CMD}"
-          chmod 0777 .
-          ./scripts/run-docker.sh bash -c "sudo chmod 0777 /home/builder/termux-packages && ${CMD}"
+          ./scripts/run-docker.sh bash -c "${CMD}"
 
           sudo chown -R "$(id -u):$(id -g)" .
+          mv -f "output/bootstrap-${TARGET_ARCH}.zip" .
           ls -lh "bootstrap-${TARGET_ARCH}.zip"
           sha256sum "bootstrap-${TARGET_ARCH}.zip" > "bootstrap-${TARGET_ARCH}.zip.sha256"
           cat "bootstrap-${TARGET_ARCH}.zip.sha256"
