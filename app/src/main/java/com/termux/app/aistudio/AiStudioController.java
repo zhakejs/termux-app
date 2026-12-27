@@ -79,6 +79,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private boolean mShowingWeb = false;
     private static final int REQ_VOICE_COMMAND = 9412;
     private static final int REQ_IMPORT_FILE = 9413;
+    private static final int REQ_INSTALL_APK = 9414;
     private static final String VAULT_PREFS = "aistudio_cmd_vault";
     private static final String KEY_VAULT_JSON = "saved_commands_json";
     private boolean mIsCollapsed = false;
@@ -119,6 +120,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         mContextScanner.invalidatePackageCache();
         ensureBundledTool("projshare.py", "projshare");
         ensureBundledTool("pkg-guard", "pkg-guard");
+        ensureCleanBashPrompt();
     }
 
     private void bindViews() {
@@ -305,6 +307,12 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         if (requestCode == REQ_IMPORT_FILE) {
             if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 AiFileInboxHelper.importUri(mActivity, data.getData(), createInboxCallback());
+            }
+            return true;
+        }
+        if (requestCode == REQ_INSTALL_APK) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                AiApkInstaller.installFromUri(mActivity, data.getData());
             }
             return true;
         }
@@ -706,6 +714,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
 
     private void showToolsMenu(View anchor) {
         PopupMenu pm = new PopupMenu(mActivity, anchor);
+        pm.getMenu().add(0, 19, 0, "Pasang APK / XAPK / APKS");
         pm.getMenu().add(0, 18, 0, "Hubungkan / Akses Termux Asli");
         pm.getMenu().add(0, 17, 0, "Impor File / ZIP ke Termux");
         pm.getMenu().add(0, 15, 0, "Lihat APK Terbuka -> Fix & Push");
@@ -728,7 +737,9 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             ? "Suara AI: ON (Ketuk untuk Matikan)" : "Suara AI: OFF (Ketuk untuk Nyalakan)");
         pm.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
-            if (id == 18) {
+            if (id == 19) {
+                openApkInstallerPicker();
+            } else if (id == 18) {
                 requestOrRunStockTermux();
             } else if (id == 17) {
                 openFileImportPicker();
@@ -986,6 +997,40 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             })
             .setNegativeButton("Tutup", null)
             .show();
+    }
+
+    private void openApkInstallerPicker() {
+        if (!AiApkInstaller.ensureInstallPermission(mActivity)) return;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            mActivity.startActivityForResult(intent, REQ_INSTALL_APK);
+        } catch (Exception e) {
+            mActivity.showToast("Gagal membuka pemilih file APK/XAPK: " + e.getMessage(), true);
+        }
+    }
+
+    private void ensureCleanBashPrompt() {
+        try {
+            File home = new File(TermuxConstants.TERMUX_HOME_DIR_PATH);
+            if (!home.exists()) home.mkdirs();
+            File bashrc = new File(home, ".bashrc");
+            if (!bashrc.exists()) {
+                String rc = "export TERM=xterm-256color\n"
+                    + "export PS1='\\[\\e[0;32m\\]\\w\\[\\e[0m\\] \\$ '\n";
+                try (FileOutputStream fos = new FileOutputStream(bashrc)) {
+                    fos.write(rc.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            File profile = new File(home, ".bash_profile");
+            if (!profile.exists()) {
+                String prof = "[ -f ~/.bashrc ] && . ~/.bashrc\n";
+                try (FileOutputStream fos = new FileOutputStream(profile)) {
+                    fos.write(prof.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private int dp(int value) {
