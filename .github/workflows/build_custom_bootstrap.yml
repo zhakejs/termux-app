@@ -112,10 +112,11 @@ jobs:
             CMD="${CMD} --add ${EXTRA_PKGS}"
           fi
           echo "=== Mengaktifkan Smart Cache Per-Paket (skip .deb yang sudah ada di cache) ==="
-          sed -i 's/build_package "$TERMUX_ARCH" "$package_name"/ls output\/${package_name}_*_${TERMUX_ARCH}.deb output\/${package_name}_*_all.deb >\/dev\/null 2>\&1 \&\& echo "SKIP CACHED: $package_name" || build_package "$TERMUX_ARCH" "$package_name"/' scripts/build-bootstraps.sh
+          sed -i 's/build_package "$TERMUX_ARCH" "$package_name"/ls "$TERMUX_BUILT_DEBS_DIRECTORY"\/${package_name}_*_${TERMUX_ARCH}.deb "$TERMUX_BUILT_DEBS_DIRECTORY"\/${package_name}_*_all.deb >\/dev\/null 2>\&1 \&\& echo "SKIP CACHED: $package_name" || build_package "$TERMUX_ARCH" "$package_name"/' scripts/build-bootstraps.sh
           sed -i 's|"$TERMUX_PACKAGES_DIRECTORY/"|"$TERMUX_PACKAGES_DIRECTORY/output/"|' scripts/build-bootstraps.sh
           echo "Menjalankan: ${CMD}"
-          ./scripts/run-docker.sh bash -c "${CMD}"
+          printf 'allprojects { buildscript { repositories.all { r -> if (r instanceof MavenArtifactRepository && r.url.toString().contains("maven.apache.org")) r.url = "https://maven-central.storage-download.googleapis.com/maven2" } }; repositories.all { r -> if (r instanceof MavenArtifactRepository && r.url.toString().contains("maven.apache.org")) r.url = "https://maven-central.storage-download.googleapis.com/maven2" } }\n' > maven-mirror.gradle
+          ./scripts/run-docker.sh bash -c "mkdir -p ~/.gradle/init.d && cp maven-mirror.gradle ~/.gradle/init.d/ && ${CMD}"
 
           sudo chown -R "$(id -u):$(id -g)" .
           mv -f "output/bootstrap-${TARGET_ARCH}.zip" .
