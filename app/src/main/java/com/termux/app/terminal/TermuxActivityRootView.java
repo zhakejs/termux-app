@@ -128,7 +128,9 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         if (root_view_logging_enabled)
             Logger.logVerbose(LOG_TAG, ":\nonGlobalLayout:");
 
-        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) getLayoutParams();
+        ViewGroup.LayoutParams rawParams = getLayoutParams();
+        if (!(rawParams instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rawParams;
 
         // Skip in multi/floating window mode as the soft keyboard is detached from
         // the app window and wrong calculations may cause flicker.
