@@ -90,6 +90,8 @@ jobs:
             echo "Menggunakan bootstrap standar termux-packages."
           fi
 
+          ./gradlew downloadBootstraps --no-daemon --stacktrace
+
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
           if [ "$BUILD_TYPE" = "release" ]; then
             ./gradlew assembleRelease --no-daemon --stacktrace

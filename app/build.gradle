@@ -283,6 +283,17 @@ task downloadBootstraps() {
 
 afterEvaluate {
     android.applicationVariants.all { variant ->
-        variant.javaCompileProvider.get().dependsOn(downloadBootstraps)
+        variant.javaCompileProvider.get()
+            .dependsOn(downloadBootstraps)
+        variant.mergeAssetsProvider.get()
+            .dependsOn(downloadBootstraps)
+    }
+    tasks.matching { task ->
+        task.name.startsWith("configureNdkBuild") ||
+        task.name.startsWith("buildNdkBuild") ||
+        task.name.startsWith("externalNativeBuild") ||
+        task.name.startsWith("buildCMake")
+    }.configureEach { task ->
+        task.dependsOn(downloadBootstraps)
     }
 }
