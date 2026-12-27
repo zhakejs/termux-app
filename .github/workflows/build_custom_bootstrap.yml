@@ -103,6 +103,7 @@ jobs:
             CMD="${CMD} --add ${EXTRA_PKGS}"
           fi
           echo "Menjalankan: ${CMD}"
+          chmod 0777 .
           ./scripts/run-docker.sh bash -c "${CMD}"
 
           sudo chown -R "$(id -u):$(id -g)" .
