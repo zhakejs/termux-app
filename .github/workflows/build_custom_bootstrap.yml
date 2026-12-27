@@ -111,9 +111,13 @@ jobs:
           if [ -n "${EXTRA_PKGS}" ]; then
             CMD="${CMD} --add ${EXTRA_PKGS}"
           fi
+          if ls output/bash_*_${TARGET_ARCH}.deb output/nano_*_${TARGET_ARCH}.deb output/git_*_${TARGET_ARCH}.deb output/python_*_${TARGET_ARCH}.deb >/dev/null 2>&1; then
+            echo "=== CACHE .deb LENGKAP DITEMUKAN! Skip kompilasi, langsung kemas bootstrap ==="
+            sed -i 's/build_package "$TERMUX_ARCH" "$package_name"/true # cached deb/' scripts/build-bootstraps.sh
+          fi
           echo "Menjalankan: ${CMD}"
           chmod 0777 .
-          ./scripts/run-docker.sh bash -c "${CMD}"
+          ./scripts/run-docker.sh bash -c "sudo chmod 0777 /home/builder/termux-packages && ${CMD}"
 
           sudo chown -R "$(id -u):$(id -g)" .
           ls -lh "bootstrap-${TARGET_ARCH}.zip"
