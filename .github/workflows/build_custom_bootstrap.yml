@@ -19,7 +19,7 @@ on:
       extra_packages:
         description: "Paket tambahan ditanam ke bootstrap (pisahkan koma)"
         required: false
-        default: "git,python,openssh,jq,nano,proot,proot-distro,wget,tmux,tree,file"
+        default: "git,python,openssh,jq,nano,proot,proot-distro,wget,tmux,tree"
         type: string
 
 permissions:
