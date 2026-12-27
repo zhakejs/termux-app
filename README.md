@@ -6,6 +6,9 @@ Fork kustom dari [Termux](https://github.com/termux/termux-app) dengan **workspa
 > - **Butuh Termux Standar (`com.termux`):** Aplikasi ini memakai package name terpisah (`com.termux.aistudio`) agar bisa dipasang berdampingan tanpa menimpa Termux resmi. Untuk fitur **Smart Fallback & `pkg install` otomatis lewat AI**, pasang **Termux standar** (dari F-Droid/GitHub) dan aktifkan `allow-external-apps=true` di `~/.termux/termux.properties`.
 > - **Mau Linux Penuh (`apt install` mandiri tanpa Termux standar)?** Jalankan skrip 1 baris di bawah untuk memasang `proot`, `tmux`, `tree`, dan `proot-distro`.
 
+## Download APK
+Unduh APK terbaru langsung di **[GitHub Releases](https://github.com/zhakejs/termux-app/releases/latest)** (`Termux-AI-Studio-arm64-v8a.apk`).
+
 ## Fitur Utama
 - **Multi-AI Terminal Workspace:** Gemini, DeepSeek, Claude, dan ChatGPT langsung di samping terminal.
 - **Mode Cepat & Mode Sidang:** Eksekusi 1 langkah atau diskusi multi-AI untuk membaca dan memperbaiki error otomatis.
