@@ -1,0 +1,45 @@
+name: Build Proot Addon (com.termux.aistudio)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Clone termux/termux-packages
+        run: git clone --depth 1 https://github.com/termux/termux-packages.git termux-packages
+
+      - name: Patch Prefix ke com.termux.aistudio
+        working-directory: termux-packages
+        run: |
+          python3 - << 'PYEOF'
+          import re
+          p = "scripts/properties.sh"
+          s = open(p).read()
+          s = re.sub(r'^TERMUX_APP_PACKAGE="[^"]*"', 'TERMUX_APP_PACKAGE="com.termux.aistudio"', s, flags=re.M)
+          s = re.sub(r'^TERMUX_APP__PACKAGE_NAME="[^"]*"', 'TERMUX_APP__PACKAGE_NAME="com.termux.aistudio"', s, flags=re.M)
+          open(p, "w").write(s)
+          PYEOF
+
+      - name: Kompilasi proot, tree, tmux (aarch64)
+        working-directory: termux-packages
+        run: |
+          ./scripts/run-docker.sh bash -c "./build-package.sh -a aarch64 proot && ./build-package.sh -a aarch64 tree && ./build-package.sh -a aarch64 tmux"
+          sudo chown -R "$(id -u):$(id -g)" output
+          ls -lh output/*.deb
+
+      - name: Publikasikan ke Release proot-addon-v1
+        working-directory: termux-packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete proot-addon-v1 --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag || true
+          gh release create proot-addon-v1 output/*.deb \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Proot & Tools Addon (com.termux.aistudio)" \
+            --notes "Paket .deb aarch64 (proot, tree, tmux + dependensi) untuk /data/data/com.termux.aistudio/files/usr."
