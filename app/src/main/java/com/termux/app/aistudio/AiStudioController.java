@@ -121,6 +121,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         ensureBundledTool("projshare.py", "projshare");
         ensureBundledTool("pkg-guard", "pkg-guard");
         ensureCleanBashPrompt();
+        startLocalStockBridge();
     }
 
     private void bindViews() {
@@ -959,7 +960,10 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         mTabPool.onTrimMemory();
     }
 
+    private volatile java.net.ServerSocket mLocalStockBridgeServer;
+
     public void onDestroy() {
+        try { if (mLocalStockBridgeServer != null) mLocalStockBridgeServer.close(); } catch (Exception ignored) {}
         mOrchestrator.destroy();
         mTriggerBar.destroy();
         mBridge.destroy();
@@ -1037,6 +1041,136 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+
+    private void startLocalStockBridge() {
+        Thread t = new Thread(() -> {
+            try {
+                final String token = java.util.UUID.randomUUID().toString();
+                java.net.ServerSocket server = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"));
+                mLocalStockBridgeServer = server;
+                int port = server.getLocalPort();
+
+                File home = new File(TermuxConstants.TERMUX_HOME_DIR_PATH);
+                File localBin = new File(home, ".local/bin");
+                if (!localBin.exists()) localBin.mkdirs();
+
+                File cfg = new File(localBin, ".tux_bridge");
+                try (FileOutputStream fos = new FileOutputStream(cfg)) {
+                    fos.write((port + " " + token + "\n").getBytes(StandardCharsets.UTF_8));
+                }
+                cfg.setReadable(false, false);
+                cfg.setReadable(true, true);
+
+                File tuxBin = new File(localBin, "tux");
+                String tuxScript = "#!/data/data/com.termux.aistudio/files/usr/bin/python3\n"
+                    + "import os, socket, sys\n"
+                    + "cfg = os.path.expanduser('~/.local/bin/.tux_bridge')\n"
+                    + "if not os.path.exists(cfg):\n"
+                    + "    print('[AI Studio] Jembatan Termux belum aktif, buka ulang aplikasi.'); sys.exit(1)\n"
+                    + "port, tok = open(cfg).read().strip().split(' ', 1)\n"
+                    + "cmd = ' '.join(sys.argv[1:]).strip()\n"
+                    + "msg = (tok + ' OPEN\n') if not cmd else (tok + ' RUN ' + cmd + '\n')\n"
+                    + "s = socket.create_connection(('127.0.0.1', int(port)), timeout=5)\n"
+                    + "s.sendall(msg.encode('utf-8'))\n"
+                    + "resp = s.recv(1024).decode('utf-8', 'ignore').strip()\n"
+                    + "s.close()\n"
+                    + "if resp: print(resp)\n";
+                try (FileOutputStream fos = new FileOutputStream(tuxBin)) {
+                    fos.write(tuxScript.getBytes(StandardCharsets.UTF_8));
+                }
+                tuxBin.setExecutable(true, false);
+
+                File pkgBin = new File(localBin, "pkg");
+                String pkgScript = "#!/data/data/com.termux.aistudio/files/usr/bin/bash\n"
+                    + "echo \"[AI Studio] Mengalihkan 'pkg $*' ke Termux standar...\"\n"
+                    + "exec ~/.local/bin/tux pkg \"$@\"\n";
+                try (FileOutputStream fos = new FileOutputStream(pkgBin)) {
+                    fos.write(pkgScript.getBytes(StandardCharsets.UTF_8));
+                }
+                pkgBin.setExecutable(true, false);
+
+                File bashrc = new File(home, ".bashrc");
+                String existingRc = "";
+                if (bashrc.exists()) {
+                    try (BufferedReader br = new BufferedReader(new FileReader(bashrc))) {
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line).append("\n");
+                        existingRc = sb.toString();
+                    }
+                }
+                if (!existingRc.contains(".local/bin")) {
+                    try (FileOutputStream fos = new FileOutputStream(bashrc, true)) {
+                        fos.write("\nexport PATH=\"$HOME/.local/bin:$PATH\"\n".getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+
+                while (!server.isClosed()) {
+                    try (java.net.Socket client = server.accept()) {
+                        BufferedReader in = new BufferedReader(new java.io.InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+                        String line = in.readLine();
+                        if (line == null || !line.startsWith(token + " ")) continue;
+                        String payload = line.substring(token.length() + 1).trim();
+                        String reply;
+                        if ("OPEN".equals(payload)) {
+                            reply = dispatchManualStockTermux(null);
+                        } else if (payload.startsWith("RUN ")) {
+                            reply = dispatchManualStockTermux(payload.substring(4).trim());
+                        } else {
+                            reply = "[AI Studio] Perintah tidak dikenal.";
+                        }
+                        client.getOutputStream().write((reply + "\n").getBytes(StandardCharsets.UTF_8));
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {}
+        }, "AiStudioStockBridge");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private String dispatchManualStockTermux(final String cmd) {
+        if (cmd == null || cmd.isEmpty()) {
+            mActivity.runOnUiThread(() -> {
+                try {
+                    Intent open = new Intent();
+                    open.setClassName("com.termux", "com.termux.app.TermuxActivity");
+                    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    mActivity.startActivity(open);
+                } catch (Exception e) {
+                    mActivity.showToast("Termux standar (com.termux) belum terpasang.", true);
+                }
+            });
+            return "[AI Studio] Membuka Termux standar...";
+        }
+        final String perm = "com.termux.permission.RUN_COMMAND";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && mActivity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            mActivity.runOnUiThread(() -> {
+                mActivity.requestPermissions(new String[]{perm}, 2049);
+                mActivity.showToast("Izinkan akses Termux pada popup, lalu ulangi perintah.", false);
+            });
+            return "[AI Studio] Meminta izin RUN_COMMAND — izinkan di popup lalu ulangi perintah.";
+        }
+        mActivity.runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent("com.termux.RUN_COMMAND");
+                intent.setClassName("com.termux", "com.termux.app.RunCommandService");
+                intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", cmd});
+                intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mActivity.startForegroundService(intent);
+                } else {
+                    mActivity.startService(intent);
+                }
+            } catch (Exception e) {
+                mActivity.showToast("Gagal kirim ke Termux standar (pastikan terpasang & allow-external-apps=true): " + e.getMessage(), true);
+            }
+        });
+        return "[AI Studio] Dikirim ke Termux standar: " + cmd;
     }
 
     private int dp(int value) {
