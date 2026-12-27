@@ -19,7 +19,7 @@ on:
       extra_packages:
         description: "Paket tambahan ditanam ke bootstrap (pisahkan koma)"
         required: false
-        default: "git,python,openssh,jq,nano"
+        default: "git,python,openssh,jq,nano,proot,proot-distro,wget,tmux,tree,file"
         type: string
 
 permissions:
@@ -111,10 +111,8 @@ jobs:
           if [ -n "${EXTRA_PKGS}" ]; then
             CMD="${CMD} --add ${EXTRA_PKGS}"
           fi
-          if ls output/bash_*_${TARGET_ARCH}.deb output/nano_*_${TARGET_ARCH}.deb output/git_*_${TARGET_ARCH}.deb output/python_*_${TARGET_ARCH}.deb >/dev/null 2>&1; then
-            echo "=== CACHE .deb LENGKAP DITEMUKAN! Skip kompilasi, langsung kemas bootstrap ==="
-            sed -i 's/build_package "$TERMUX_ARCH" "$package_name"/true # cached deb/' scripts/build-bootstraps.sh
-          fi
+          echo "=== Mengaktifkan Smart Cache Per-Paket (skip .deb yang sudah ada di cache) ==="
+          sed -i 's/build_package "$TERMUX_ARCH" "$package_name"/ls output\/${package_name}_*_${TERMUX_ARCH}.deb output\/${package_name}_*_all.deb >\/dev\/null 2>\&1 \&\& echo "SKIP CACHED: $package_name" || build_package "$TERMUX_ARCH" "$package_name"/' scripts/build-bootstraps.sh
           sed -i 's|"$TERMUX_PACKAGES_DIRECTORY/"|"$TERMUX_PACKAGES_DIRECTORY/output/"|' scripts/build-bootstraps.sh
           echo "Menjalankan: ${CMD}"
           ./scripts/run-docker.sh bash -c "${CMD}"

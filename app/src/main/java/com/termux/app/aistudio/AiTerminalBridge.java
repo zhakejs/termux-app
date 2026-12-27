@@ -159,6 +159,13 @@ public class AiTerminalBridge {
         if (cleaned.isEmpty()) return false;
         mLastExecutedCode = cleaned;
 
+        String lowCmd = cleaned.toLowerCase();
+        boolean isPkgInstall = lowCmd.contains("pkg install") || lowCmd.contains("pkg i ")
+            || lowCmd.contains("pkg upgrade") || lowCmd.contains("apt install") || lowCmd.contains("apt upgrade");
+        if (isPkgInstall && canFallbackToStockTermux()) {
+            return executeInStockTermuxBackground(cleaned, allowAutoHeal);
+        }
+
         String danger = TerminalSecurityGuard.findDangerReason(cleaned);
         if (danger != null) {
             if (mListener != null) mListener.onCommandBlocked(danger, cleaned);
