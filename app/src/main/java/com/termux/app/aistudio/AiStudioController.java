@@ -5,7 +5,18 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.PopupMenu;
+import com.termux.shared.termux.TermuxConstants;
+import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalSession;
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
@@ -87,6 +98,8 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         mTriggerBar.ensureFileObservers();
         mTriggerBar.refreshTriggers();
         mContextScanner.invalidatePackageCache();
+        ensureBundledTool("projshare.py", "projshare");
+        ensureBundledTool("pkg-guard", "pkg-guard");
     }
 
     private void bindViews() {
@@ -122,8 +135,19 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         Button btnModels = mActivity.findViewById(R.id.aistudio_btn_models);
         if (btnModels != null) btnModels.setOnClickListener(v -> showModelAndSidangDialog());
 
-        Button btnClipRun = mActivity.findViewById(R.id.aistudio_btn_clip_run);
-        if (btnClipRun != null) btnClipRun.setOnClickListener(v -> promptRunClipboardCode());
+        Button btnDrawer = mActivity.findViewById(R.id.aistudio_btn_drawer);
+        if (btnDrawer != null) {
+            btnDrawer.setOnClickListener(v -> {
+                if (mActivity.getDrawer() != null) {
+                    mActivity.getDrawer().openDrawer(Gravity.START);
+                }
+            });
+        }
+
+        Button btnMenu = mActivity.findViewById(R.id.aistudio_btn_menu);
+        if (btnMenu != null) {
+            btnMenu.setOnClickListener(v -> showToolsMenu(v));
+        }
 
         if (mBtnCollapse != null) mBtnCollapse.setOnClickListener(v -> toggleCollapseTopPanel());
 
@@ -330,6 +354,143 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 mTabPool.wakeAndRun(AiTabPoolManager.TAB_GEMINI, false, wv ->
                     wv.evaluateJavascript(AiDomScriptRegistry.getModelScannerJs(AiTabPoolManager.TAB_GEMINI), null)
                 );
+            })
+            .setNegativeButton("Batal", null)
+            .show();
+    }
+
+    private File ensureBundledTool(String assetName, String targetName) {
+        try {
+            File binDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".local/bin");
+            if (!binDir.exists()) binDir.mkdirs();
+            File out = new File(binDir, targetName);
+            try (InputStream in = mActivity.getAssets().open(assetName);
+                 FileOutputStream fos = new FileOutputStream(out)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                }
+            }
+            out.setExecutable(true, false);
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void runInTerminal(String cmd) {
+        TerminalSession s = mActivity.getCurrentSession();
+        if (s == null || !s.isRunning() || s.getPid() <= 0) {
+            mActivity.showToast("Sesi terminal belum aktif.", false);
+            return;
+        }
+        TerminalEmulator emu = s.getEmulator();
+        if (emu != null && emu.isAlternateBufferActive()) {
+            mActivity.showToast("Keluar dari editor/layar penuh (nano/vim) dulu.", true);
+            return;
+        }
+        s.write(cmd + "\n");
+    }
+
+    private void installExtraKeysPreset() {
+        try {
+            File termuxDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".termux");
+            if (!termuxDir.exists()) termuxDir.mkdirs();
+            File props = new File(termuxDir, "termux.properties");
+            String newLine = "extra-keys = [['ESC','DRAWER','=','-','HOME','UP','END','PGUP'],"
+                + "['TAB','CTRL','ALT','/','LEFT','DOWN','RIGHT','PGDN']]";
+            StringBuilder sb = new StringBuilder();
+            boolean replaced = false;
+            if (props.isFile()) {
+                try (BufferedReader br = new BufferedReader(new FileReader(props))) {
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        if (ln.trim().startsWith("extra-keys")) {
+                            sb.append(newLine).append("\n");
+                            replaced = true;
+                        } else {
+                            sb.append(ln).append("\n");
+                        }
+                    }
+                }
+            }
+            if (!replaced) {
+                sb.append(newLine).append("\n");
+            }
+            try (FileOutputStream fos = new FileOutputStream(props)) {
+                fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            runInTerminal("termux-reload-settings");
+            mActivity.showToast("Tombol bawah (≡ & =) dipasang.", false);
+        } catch (Exception e) {
+            mActivity.showToast("Gagal pasang extra-keys: " + e.getMessage(), true);
+        }
+    }
+
+    private void showToolsMenu(View anchor) {
+        PopupMenu pm = new PopupMenu(mActivity, anchor);
+        pm.getMenu().add(0, 1, 0, "Bagi Proyek (Wi-Fi PIN)");
+        pm.getMenu().add(0, 2, 1, "Terima Proyek (Wi-Fi PIN)");
+        pm.getMenu().add(0, 3, 2, "Pasang / Cek pkg-guard");
+        pm.getMenu().add(0, 4, 3, "Pasang Tombol Bawah (≡ & =)");
+        pm.getMenu().add(0, 5, 4, "Jalankan Kode Clipboard");
+        pm.getMenu().add(0, 6, 5, "Sesi & Pengaturan Termux");
+        pm.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (id == 1) {
+                if (ensureBundledTool("projshare.py", "projshare") != null) {
+                    runInTerminal("python3 ~/.local/bin/projshare send .");
+                } else {
+                    mActivity.showToast("Gagal menyiapkan projshare.", true);
+                }
+            } else if (id == 2) {
+                promptReceiveProject();
+            } else if (id == 3) {
+                if (ensureBundledTool("pkg-guard", "pkg-guard") != null) {
+                    runInTerminal("bash ~/.local/bin/pkg-guard install-wrappers && bash ~/.local/bin/pkg-guard status");
+                } else {
+                    mActivity.showToast("Gagal menyiapkan pkg-guard.", true);
+                }
+            } else if (id == 4) {
+                installExtraKeysPreset();
+            } else if (id == 5) {
+                promptRunClipboardCode();
+            } else if (id == 6 && mActivity.getDrawer() != null) {
+                mActivity.getDrawer().openDrawer(Gravity.START);
+            }
+            return true;
+        });
+        pm.show();
+    }
+
+    private void promptReceiveProject() {
+        LinearLayout form = new LinearLayout(mActivity);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        final EditText pinIn = new EditText(mActivity);
+        pinIn.setHint("PIN 6 digit (kosongkan = ketik di terminal)");
+        form.addView(pinIn);
+
+        final EditText ipIn = new EditText(mActivity);
+        ipIn.setHint("IP:PORT pengirim (opsional, kosongkan = auto-scan)");
+        form.addView(ipIn);
+
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Terima Proyek via Wi-Fi")
+            .setView(form)
+            .setPositiveButton("Terima", (d, w) -> {
+                if (ensureBundledTool("projshare.py", "projshare") == null) {
+                    mActivity.showToast("Gagal menyiapkan projshare.", true);
+                    return;
+                }
+                String pin = pinIn.getText().toString().replaceAll("[^0-9]", "");
+                String ip = ipIn.getText().toString().replaceAll("[^0-9.:]", "");
+                StringBuilder cmd = new StringBuilder("python3 ~/.local/bin/projshare recv");
+                if (!ip.isEmpty()) cmd.append(" --ip ").append(ip);
+                if (!pin.isEmpty()) cmd.append(" --pin ").append(pin);
+                runInTerminal(cmd.toString());
             })
             .setNegativeButton("Batal", null)
             .show();

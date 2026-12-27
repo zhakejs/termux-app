@@ -48,6 +48,17 @@
                         android:paddingEnd="4dp">
 
                         <Button
+                            android:id="@+id/aistudio_btn_drawer"
+                            style="?android:attr/buttonBarButtonStyle"
+                            android:layout_width="32dp"
+                            android:layout_height="match_parent"
+                            android:minWidth="0dp"
+                            android:padding="0dp"
+                            android:text="≡"
+                            android:textColor="#E2E8F0"
+                            android:textSize="16sp" />
+
+                        <Button
                             android:id="@+id/aistudio_btn_view_chat"
                             style="?android:attr/buttonBarButtonStyle"
                             android:layout_width="0dp"
@@ -102,16 +113,15 @@
                             android:textSize="11sp" />
 
                         <Button
-                            android:id="@+id/aistudio_btn_clip_run"
+                            android:id="@+id/aistudio_btn_menu"
                             style="?android:attr/buttonBarButtonStyle"
-                            android:layout_width="42dp"
+                            android:layout_width="30dp"
                             android:layout_height="match_parent"
                             android:minWidth="0dp"
-                            android:padding="2dp"
-                            android:text="Clip"
-                            android:textAllCaps="false"
+                            android:padding="0dp"
+                            android:text="⋮"
                             android:textColor="#9AE6B4"
-                            android:textSize="10sp" />
+                            android:textSize="15sp" />
 
                         <Button
                             android:id="@+id/aistudio_btn_collapse"

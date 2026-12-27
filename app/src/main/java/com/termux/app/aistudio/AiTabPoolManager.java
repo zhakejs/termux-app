@@ -133,6 +133,7 @@ public class AiTabPoolManager {
         String h = host.toLowerCase(Locale.US);
         if (isTrustedAiHost(url)) return true;
         return h.endsWith(".google.com") || h.equals("google.com")
+            || h.endsWith(".google.co.id") || h.equals("google.co.id")
             || h.endsWith(".googleapis.com") || h.endsWith(".gstatic.com") || h.endsWith(".youtube.com")
             || h.endsWith(".deepseek.com") || h.equals("deepseek.com")
             || h.endsWith(".claude.ai") || h.endsWith(".anthropic.com")
@@ -235,6 +236,9 @@ public class AiTabPoolManager {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request != null && request.getUrl() != null ? request.getUrl().toString() : null;
                 if (url == null) return false;
+                if (url.startsWith("intent:") || url.startsWith("android-app:")) {
+                    return true;
+                }
                 if (isAllowedInWebView(url)) {
                     return false;
                 }
@@ -296,6 +300,9 @@ public class AiTabPoolManager {
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
                         String u = req != null && req.getUrl() != null ? req.getUrl().toString() : null;
+                        if (u != null && (u.startsWith("intent:") || u.startsWith("android-app:"))) {
+                            return true;
+                        }
                         if (u != null && !isAllowedInWebView(u)) {
                             try {
                                 mActivity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u)));

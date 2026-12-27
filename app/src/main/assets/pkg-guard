@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -e
+GUARD_DIR="$HOME/.local/bin"
+STATE_FILE="$HOME/.config/aistudio_pkg_guard.conf"
+mkdir -p "$GUARD_DIR" "$(dirname "$STATE_FILE")"
+
+mode="on"
+[ -f "$STATE_FILE" ] && mode="$(cat "$STATE_FILE" 2>/dev/null || echo on)"
+
+install_wrappers() {
+  for cmd in pkg apt apt-get; do
+    cat << WEOF > "$GUARD_DIR/$cmd"
+#!/usr/bin/env bash
+exec "\$HOME/.local/bin/pkg-guard" wrap "$cmd" "\$@"
+WEOF
+    chmod +x "$GUARD_DIR/$cmd"
+  done
+  if ! grep -q '\.local/bin' "$HOME/.bashrc" 2>/dev/null; then
+    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
+  fi
+  echo "[pkg-guard] Wrapper pkg/apt terpasang di $GUARD_DIR (mode: $mode)."
+}
+
+real_bin() {
+  local name="$1"
+  for p in "/data/data/com.termux.aistudio/files/usr/bin/$name" "/usr/bin/$name"; do
+    [ -x "$p" ] && echo "$p" && return 0
+  done
+  return 1
+}
+
+case "${1:-status}" in
+  status)
+    echo "[pkg-guard] Status proteksi: $mode"
+    echo "[pkg-guard] PATH ~/.local/bin aktif: $(echo "$PATH" | grep -q '\.local/bin' && echo YA || echo BELUM)"
+    ;;
+  on)
+    echo "on" > "$STATE_FILE"
+    echo "[pkg-guard] Proteksi AKTIF (blokir install/upgrade paket com.termux)."
+    ;;
+  off)
+    echo "off" > "$STATE_FILE"
+    echo "[pkg-guard] Proteksi NONAKTIF sementara (hati-hati prefix!)."
+    ;;
+  install-wrappers)
+    install_wrappers
+    ;;
+  wrap)
+    tool="$2"; shift 2
+    sub="${1:-}"
+    if [ "$mode" = "on" ]; then
+      case "$sub" in
+        install|i|in|upgrade|up|upg|full-upgrade|dist-upgrade|reinstall)
+          echo "[pkg-guard] DIBLOKIR: '$tool $sub' bisa merusak prefix com.termux.aistudio!"
+          echo "  Yang aman: $tool search / show / list / update"
+          echo "  Jika yakin tetap ingin jalan: pkg-guard off"
+          exit 1
+          ;;
+      esac
+    fi
+    rb="$(real_bin "$tool")" || { echo "[pkg-guard] Binary asli '$tool' tidak ditemukan."; exit 127; }
+    exec "$rb" "$@"
+    ;;
+  *)
+    echo "Pemakaian: pkg-guard [status|on|off|install-wrappers]"
+    ;;
+esac

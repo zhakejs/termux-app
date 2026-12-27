@@ -153,7 +153,7 @@ public class TermuxContextScanner {
             TerminalSession session = mActivity.getCurrentSession();
             if (session == null) return "";
             TerminalEmulator emulator = session.getEmulator();
-            if (emulator == null || emulator.getScreen() == null) return "";
+            if (emulator == null || emulator.getScreen() == null || emulator.isAlternateBufferActive()) return "";
             String full = emulator.getScreen().getTranscriptText();
             if (full == null) return "";
             String[] lines = full.split("\\r?\\n");
