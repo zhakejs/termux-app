@@ -122,4 +122,33 @@ public class RoleRouterEngine {
         }
         return new ArrayList<>(set);
     }
+
+    public List<String> getAvailableAllModels() {
+        Set<String> set = new LinkedHashSet<>(getAvailableGeminiModels());
+        set.add("DeepSeek (DeepThink R1)");
+        set.add("DeepSeek (Chat)");
+        set.add("Claude");
+        set.add("ChatGPT");
+        return new ArrayList<>(set);
+    }
+
+    public String resolveTabForModel(String modelLabel) {
+        if (modelLabel == null) return AiTabPoolManager.TAB_GEMINI;
+        String lower = modelLabel.toLowerCase();
+        if (lower.startsWith("deepseek")) return AiTabPoolManager.TAB_DEEPSEEK;
+        if (lower.startsWith("claude")) return AiTabPoolManager.TAB_CLAUDE;
+        if (lower.startsWith("chatgpt")) return AiTabPoolManager.TAB_CHATGPT;
+        return AiTabPoolManager.TAB_GEMINI;
+    }
+
+    public String resolveDomModelName(String modelLabel) {
+        if (AiTabPoolManager.TAB_GEMINI.equals(resolveTabForModel(modelLabel))) {
+            return modelLabel == null ? "" : modelLabel;
+        }
+        return "";
+    }
+
+    public boolean isDeepThinkModel(String modelLabel) {
+        return modelLabel != null && modelLabel.toLowerCase().contains("deepthink");
+    }
 }

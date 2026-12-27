@@ -9,6 +9,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -410,7 +411,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(10), dp(16), dp(10));
 
-        List<String> models = mRouter.getAvailableGeminiModels();
+        List<String> models = mRouter.getAvailableAllModels();
         ArrayAdapter<String> adapter = new ArrayAdapter<>(mActivity, android.R.layout.simple_spinner_dropdown_item, models);
 
         TextView lblPlan = new TextView(mActivity);
@@ -705,6 +706,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
 
     private void showToolsMenu(View anchor) {
         PopupMenu pm = new PopupMenu(mActivity, anchor);
+        pm.getMenu().add(0, 18, 0, "Hubungkan / Akses Termux Asli");
         pm.getMenu().add(0, 17, 0, "Impor File / ZIP ke Termux");
         pm.getMenu().add(0, 15, 0, "Lihat APK Terbuka -> Fix & Push");
         pm.getMenu().add(0, 1, 1, "Analisa Error Terminal (AI)");
@@ -726,7 +728,9 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             ? "Suara AI: ON (Ketuk untuk Matikan)" : "Suara AI: OFF (Ketuk untuk Nyalakan)");
         pm.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
-            if (id == 17) {
+            if (id == 18) {
+                requestOrRunStockTermux();
+            } else if (id == 17) {
                 openFileImportPicker();
             } else if (id == 15) {
                 inspectOpenedAppAndAutoFix();
@@ -944,6 +948,44 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         mBridge.destroy();
         mVoiceEngine.destroy();
         mTabPool.onDestroy();
+    }
+
+    private void requestOrRunStockTermux() {
+        final String perm = "com.termux.permission.RUN_COMMAND";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && mActivity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            mActivity.requestPermissions(new String[]{perm}, 2049);
+            mActivity.showToast("Izinkan akses Termux pada popup yang muncul.", false);
+            return;
+        }
+        final EditText input = new EditText(mActivity);
+        input.setHint("Perintah untuk Termux asli (misal: ls -la ~)");
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Jalankan di Termux Asli (com.termux)")
+            .setMessage("Izin RUN_COMMAND aktif. Pastikan allow-external-apps=true di Termux asli.")
+            .setView(input)
+            .setPositiveButton("Jalankan", (d, w) -> {
+                String cmd = input.getText().toString().trim();
+                if (cmd.isEmpty()) return;
+                try {
+                    Intent intent = new Intent("com.termux.RUN_COMMAND");
+                    intent.setClassName("com.termux", "com.termux.app.RunCommandService");
+                    intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+                    intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", cmd});
+                    intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+                    intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        mActivity.startForegroundService(intent);
+                    } else {
+                        mActivity.startService(intent);
+                    }
+                    mActivity.showToast("Perintah dikirim ke Termux asli.", false);
+                } catch (Exception e) {
+                    mActivity.showToast("Gagal kirim ke Termux asli: " + e.getMessage(), true);
+                }
+            })
+            .setNegativeButton("Tutup", null)
+            .show();
     }
 
     private int dp(int value) {

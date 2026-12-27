@@ -90,10 +90,13 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
                     + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
                     + "2. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).";
 
-                mTabPool.wakeAndRun(AiTabPoolManager.TAB_GEMINI, true, webView ->
+                final String planTab = mRouter.resolveTabForModel(plannerModel);
+                final String planDomModel = mRouter.resolveDomModelName(plannerModel);
+                final boolean planDeepThink = mRouter.isDeepThinkModel(plannerModel);
+                mTabPool.wakeAndRun(planTab, true, webView ->
                     webView.evaluateJavascript(
                         AiDomScriptRegistry.getDispatchPromptJs(
-                            AiTabPoolManager.TAB_GEMINI, plannerModel, prompt, "PLAN", false
+                            planTab, planDomModel, prompt, "PLAN", planDeepThink
                         ),
                         null
                     )
@@ -205,11 +208,14 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         }
         sb.append("ATURAN WAJIB: Jawab HANYA dengan SATU blok kode ```bash ... ``` yang sudah dikoreksi, aman (tanpa rm -rf), dan siap langsung dijalankan di Termux.");
 
+        final String execTab = mRouter.resolveTabForModel(execModel);
+        final String execDomModel = mRouter.resolveDomModelName(execModel);
+        final boolean execDeepThink = mRouter.isDeepThinkModel(execModel);
         final String finalPrompt = sb.toString();
-        mTabPool.wakeAndRun(AiTabPoolManager.TAB_GEMINI, true, webView ->
+        mTabPool.wakeAndRun(execTab, true, webView ->
             webView.evaluateJavascript(
                 AiDomScriptRegistry.getDispatchPromptJs(
-                    AiTabPoolManager.TAB_GEMINI, execModel, finalPrompt, "EXEC", false
+                    execTab, execDomModel, finalPrompt, "EXEC", execDeepThink
                 ),
                 null
             )
@@ -288,9 +294,10 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         final String targetModel;
         final boolean deepThink;
         if (mSelfHealAttempt <= 2) {
-            targetTab = AiTabPoolManager.TAB_GEMINI;
-            targetModel = mRouter.getExecutorModel();
-            deepThink = false;
+            String ex = mRouter.getExecutorModel();
+            targetTab = mRouter.resolveTabForModel(ex);
+            targetModel = mRouter.resolveDomModelName(ex);
+            deepThink = mRouter.isDeepThinkModel(ex);
         } else if (mSelfHealAttempt <= 4 && mRouter.isAuditorEnabled(AiTabPoolManager.TAB_DEEPSEEK)) {
             targetTab = AiTabPoolManager.TAB_DEEPSEEK;
             targetModel = "";
@@ -300,9 +307,10 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
             targetModel = "";
             deepThink = false;
         } else {
-            targetTab = AiTabPoolManager.TAB_GEMINI;
-            targetModel = mRouter.getPlannerModel();
-            deepThink = false;
+            String pl = mRouter.getPlannerModel();
+            targetTab = mRouter.resolveTabForModel(pl);
+            targetModel = mRouter.resolveDomModelName(pl);
+            deepThink = mRouter.isDeepThinkModel(pl);
         }
 
         mChatView.addErrorMessage("AUTO-FIX #" + mSelfHealAttempt,
