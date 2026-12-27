@@ -1072,9 +1072,14 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                     + "port, tok = open(cfg).read().strip().split(' ', 1)\n"
                     + "cmd = ' '.join(sys.argv[1:]).strip()\n"
                     + "msg = (tok + ' OPEN' + chr(10)) if not cmd else (tok + ' RUN ' + cmd + chr(10))\n"
-                    + "s = socket.create_connection(('127.0.0.1', int(port)), timeout=5)\n"
+                    + "s = socket.create_connection(('127.0.0.1', int(port)), timeout=125)\n"
                     + "s.sendall(msg.encode('utf-8'))\n"
-                    + "resp = s.recv(1024).decode('utf-8', 'ignore').strip()\n"
+                    + "chunks = []\n"
+                    + "while True:\n"
+                    + "    d = s.recv(4096)\n"
+                    + "    if not d: break\n"
+                    + "    chunks.append(d)\n"
+                    + "resp = b''.join(chunks).decode('utf-8', 'ignore').strip()\n"
                     + "s.close()\n"
                     + "if resp: print(resp)\n";
                 try (FileOutputStream fos = new FileOutputStream(tuxBin)) {
@@ -1153,24 +1158,68 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             });
             return "[AI Studio] Meminta izin RUN_COMMAND — izinkan di popup lalu ulangi perintah.";
         }
-        mActivity.runOnUiThread(() -> {
-            try {
-                Intent intent = new Intent("com.termux.RUN_COMMAND");
-                intent.setClassName("com.termux", "com.termux.app.RunCommandService");
-                intent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
-                intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", cmd});
-                intent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
-                intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    mActivity.startForegroundService(intent);
-                } else {
-                    mActivity.startService(intent);
-                }
-            } catch (Exception e) {
-                mActivity.showToast("Gagal kirim ke Termux standar (pastikan terpasang & allow-external-apps=true): " + e.getMessage(), true);
+        try {
+            String execCmd = cmd;
+            if ((execCmd.startsWith("pkg install ") || execCmd.startsWith("pkg upgrade") || execCmd.startsWith("pkg i ")) && !execCmd.contains(" -y")) {
+                execCmd = execCmd.replaceFirst("^(pkg (?:install|upgrade|i))", "$1 -y");
             }
-        });
-        return "[AI Studio] Dikirim ke Termux standar: " + cmd;
+            final String finalCmd = "DEBIAN_FRONTEND=noninteractive " + execCmd;
+            final Context appCtx = mActivity.getApplicationContext();
+            final int reqId = (int) (System.currentTimeMillis() & 0x7FFFFFFF);
+            final String action = appCtx.getPackageName() + ".ACTION_MANUAL_STOCK_RES_" + reqId;
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final String[] outHolder = new String[]{"[AI Studio] Timeout menunggu respons Termux standar (pastikan allow-external-apps=true)."};
+
+            final android.content.BroadcastReceiver receiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    try { appCtx.unregisterReceiver(this); } catch (Exception ignored) {}
+                    android.os.Bundle res = intent.getBundleExtra("result");
+                    int code = res != null ? res.getInt("exitCode", -1) : -1;
+                    String out = res != null ? res.getString("stdout", "") : "";
+                    String err = res != null ? res.getString("stderr", "") : "";
+                    String errMsg = res != null ? res.getString("errmsg", "") : "";
+                    StringBuilder sb = new StringBuilder();
+                    if (out != null && !out.trim().isEmpty()) sb.append(out.trim()).append("\n");
+                    if (err != null && !err.trim().isEmpty()) sb.append(err.trim()).append("\n");
+                    if (errMsg != null && !errMsg.trim().isEmpty()) sb.append(errMsg.trim()).append("\n");
+                    if (sb.length() == 0) sb.append("[AI Studio] Selesai (exit code: ").append(code).append(")");
+                    outHolder[0] = sb.toString().trim();
+                    latch.countDown();
+                }
+            };
+            android.content.IntentFilter filter = new android.content.IntentFilter(action);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                appCtx.registerReceiver(receiver, filter);
+            }
+            Intent cbIntent = new Intent(action);
+            cbIntent.setPackage(appCtx.getPackageName());
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? android.app.PendingIntent.FLAG_MUTABLE : 0);
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(appCtx, reqId, cbIntent, flags);
+
+            Intent runIntent = new Intent("com.termux.RUN_COMMAND");
+            runIntent.setClassName("com.termux", "com.termux.app.RunCommandService");
+            runIntent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+            runIntent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", finalCmd});
+            runIntent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+            runIntent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+            runIntent.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appCtx.startForegroundService(runIntent);
+            } else {
+                appCtx.startService(runIntent);
+            }
+            if (!latch.await(120, java.util.concurrent.TimeUnit.SECONDS)) {
+                try { appCtx.unregisterReceiver(receiver); } catch (Exception ignored) {}
+            }
+            return outHolder[0];
+        } catch (Exception e) {
+            return "[AI Studio] Gagal jalankan di Termux standar: " + e.getMessage();
+        }
     }
 
     private int dp(int value) {
