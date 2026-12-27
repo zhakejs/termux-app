@@ -21,7 +21,7 @@ on:
       use_custom_bootstrap:
         description: "Gunakan bootstrap kustom dari Release bootstrap-aistudio-v1"
         required: true
-        default: false
+        default: true
         type: boolean
       bootstrap_release_tag:
         description: "Nama tag Release bootstrap kustom (jika use_custom_bootstrap=true)"
@@ -81,7 +81,7 @@ jobs:
             export TERMUX_ONLY_ARM64="1"
           fi
 
-          if [ "$USE_CUSTOM_BS" = "true" ]; then
+          if [ "${USE_CUSTOM_BS:-true}" = "true" ]; then
             TAG="${BS_TAG:-bootstrap-aistudio-v1}"
             export TERMUX_BOOTSTRAP_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
             echo "Menggunakan custom bootstrap: ${TERMUX_BOOTSTRAP_BASE_URL}"
