@@ -41,6 +41,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
     private final StringBuilder mSidangFeedback = new StringBuilder();
     private final Queue<String> mAuditorQueue = new ArrayDeque<>();
     private int mSelfHealAttempt = 0;
+    private boolean mTriedStockFallback = false;
     private volatile boolean mMissionActive = false;
 
     public MissionOrchestrator(TermuxActivity activity,
@@ -69,12 +70,17 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         mSidangFeedback.setLength(0);
         mAuditorQueue.clear();
         mSelfHealAttempt = 0;
+        mTriedStockFallback = false;
         mBridge.armForMission();
 
         mChatView.addBossMessage(bossPrompt);
-        final String plannerModel = mRouter.getPlannerModel();
-        setBadge("PLAN");
-        mChatView.addSystemMessage("Giliran 1: Memindai konteks Termux & membangunkan " + plannerModel + "...");
+        final boolean sidangOn = mRouter.isSidangModeEnabled();
+        final String activeModel = sidangOn ? mRouter.getPlannerModel() : mRouter.getExecutorModel();
+        final String startPhase = sidangOn ? "PLAN" : "EXEC";
+        setBadge(startPhase);
+        mChatView.addSystemMessage(sidangOn
+            ? ("Giliran 1 (Sidang): Memindai konteks & membangunkan " + activeModel + "...")
+            : ("Mode Cepat: Memindai konteks & langsung eksekusi via " + activeModel + "..."));
 
         mBgExecutor.execute(() -> {
             final String snapshot = mContextScanner.buildCompactContext();
@@ -82,21 +88,25 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
                 if (!mMissionActive) return;
                 mTermuxContextSnapshot = snapshot;
 
-                final String prompt =
-                    "Kamu adalah Senior Linux & Termux Architect.\n"
-                    + mTermuxContextSnapshot + "\n\n"
-                    + "TUGAS BOSS: " + mBossGoal + "\n\n"
-                    + "INSTRUKSI:\n"
-                    + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
-                    + "2. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).";
+                final String prompt = sidangOn
+                    ? ("Kamu adalah Senior Linux & Termux Architect.\n"
+                        + mTermuxContextSnapshot + "\n\n"
+                        + "TUGAS BOSS: " + mBossGoal + "\n\n"
+                        + "INSTRUKSI:\n"
+                        + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
+                        + "2. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).")
+                    : ("Kamu adalah Eksekutor Termux otomatis.\n"
+                        + mTermuxContextSnapshot + "\n\n"
+                        + "TUGAS BOSS: " + mBossGoal + "\n\n"
+                        + "ATURAN WAJIB: Jawab HANYA dengan SATU blok kode ```bash ... ``` yang aman (tanpa rm -rf) dan siap langsung dijalankan di Termux.");
 
-                final String planTab = mRouter.resolveTabForModel(plannerModel);
-                final String planDomModel = mRouter.resolveDomModelName(plannerModel);
-                final boolean planDeepThink = mRouter.isDeepThinkModel(plannerModel);
-                mTabPool.wakeAndRun(planTab, true, webView ->
+                final String targetTab = mRouter.resolveTabForModel(activeModel);
+                final String targetDomModel = mRouter.resolveDomModelName(activeModel);
+                final boolean targetDeepThink = mRouter.isDeepThinkModel(activeModel);
+                mTabPool.wakeAndRun(targetTab, true, webView ->
                     webView.evaluateJavascript(
                         AiDomScriptRegistry.getDispatchPromptJs(
-                            planTab, planDomModel, prompt, "PLAN", planDeepThink
+                            targetTab, targetDomModel, prompt, startPhase, targetDeepThink
                         ),
                         null
                     )
@@ -279,6 +289,25 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
             return;
         }
 
+        String lowTail = terminalTailLog == null ? "" : terminalTailLog.toLowerCase();
+        boolean needsStockFallback = exitCode == 127
+            || lowTail.contains("command not found")
+            || lowTail.contains("unable to locate package")
+            || lowTail.contains("cannot locate symbol")
+            || lowTail.contains("no such file or directory")
+            || (lowTail.contains("pkg") && lowTail.contains("error"));
+        if (needsStockFallback && !mTriedStockFallback
+                && mBridge.canFallbackToStockTermux()
+                && !mBridge.getLastExecutedCode().isEmpty()) {
+            mTriedStockFallback = true;
+            setBadge("ASLI");
+            mChatView.addSystemMessage("Fallback Otomatis: Gagal di Termux AI Studio (EXIT:" + exitCode
+                + "), meneruskan ke Termux asli di background...");
+            if (mBridge.executeInStockTermuxBackground(mBridge.getLastExecutedCode(), true)) {
+                return;
+            }
+        }
+
         if (mSelfHealAttempt >= MAX_SELF_HEAL_RETRIES) {
             mMissionActive = false;
             setBadge("FAIL");
@@ -289,6 +318,19 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
 
         mSelfHealAttempt++;
         setBadge("FIX #" + mSelfHealAttempt);
+
+        if (mRouter.isSidangModeEnabled() && !mRouter.getActiveAuditorQueue().isEmpty()) {
+            mPlannerDraft = "ERROR EKSEKUSI TERMINAL (EXIT_CODE:" + exitCode + ", Percobaan #" + mSelfHealAttempt + "/5)\n"
+                + "KODE SEBELUMNYA:\n```bash\n" + mBridge.getLastExecutedCode() + "\n```\n"
+                + "LOG ERROR:\n```\n" + terminalTailLog + "\n```";
+            mSidangFeedback.setLength(0);
+            mAuditorQueue.clear();
+            mAuditorQueue.addAll(mRouter.getActiveAuditorQueue());
+            mChatView.addErrorMessage("SIDANG ERROR #" + mSelfHealAttempt,
+                "EXIT_CODE:" + exitCode + " — Mengirim error ke semua AI Sidang untuk berpendapat & perbaikan bersama...");
+            dispatchNextAuditor();
+            return;
+        }
 
         final String targetTab;
         final String targetModel;

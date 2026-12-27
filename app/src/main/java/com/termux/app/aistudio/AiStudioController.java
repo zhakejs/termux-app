@@ -713,83 +713,89 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     }
 
     private void showToolsMenu(View anchor) {
-        PopupMenu pm = new PopupMenu(mActivity, anchor);
-        pm.getMenu().add(0, 19, 0, "Pasang APK / XAPK / APKS");
-        pm.getMenu().add(0, 18, 0, "Hubungkan / Akses Termux Asli");
-        pm.getMenu().add(0, 17, 0, "Impor File / ZIP ke Termux");
-        pm.getMenu().add(0, 15, 0, "Lihat APK Terbuka -> Fix & Push");
-        pm.getMenu().add(0, 1, 1, "Analisa Error Terminal (AI)");
-        pm.getMenu().add(0, 2, 1, "Salin 30 Baris Log Terminal");
-        pm.getMenu().add(0, 3, 2, "Preset Perintah Boss Cepat");
-        pm.getMenu().add(0, 4, 3, "Brankas Perintah (Snippets)");
-        pm.getMenu().add(0, 5, 4, "Bagi Proyek (Wi-Fi PIN)");
-        pm.getMenu().add(0, 6, 5, "Terima Proyek (Wi-Fi PIN)");
-        pm.getMenu().add(0, 7, 6, "Web Server Lokal (Port 8080)");
-        pm.getMenu().add(0, 8, 7, "Cek Build GitHub Actions");
-        pm.getMenu().add(0, 9, 8, "Ganti Rasio Layar (Split)");
-        pm.getMenu().add(0, 10, 9, "Bersihkan Chat AI");
-        pm.getMenu().add(0, 11, 10, "Jalankan Kode Clipboard");
-        pm.getMenu().add(0, 12, 11, "Pasang / Cek pkg-guard");
-        pm.getMenu().add(0, 13, 12, "Pasang Tombol Bawah (≡ & =)");
-        pm.getMenu().add(0, 14, 13, AiStudioFloatingButtonService.isRunning()
-            ? "Matikan Tombol Melayang (>_)" : "Aktifkan Tombol Melayang (>_)");
-        pm.getMenu().add(0, 16, 14, mVoiceEngine.isEnabled()
-            ? "Suara AI: ON (Ketuk untuk Matikan)" : "Suara AI: OFF (Ketuk untuk Nyalakan)");
-        pm.setOnMenuItemClickListener(item -> {
-            int id = item.getItemId();
-            if (id == 19) {
-                openApkInstallerPicker();
-            } else if (id == 18) {
-                requestOrRunStockTermux();
-            } else if (id == 17) {
-                openFileImportPicker();
-            } else if (id == 15) {
-                inspectOpenedAppAndAutoFix();
-            } else if (id == 1) {
-                analyzeTerminalErrorWithAi();
-            } else if (id == 2) {
-                copyTerminalLogToClipboard();
-            } else if (id == 3) {
-                showBossPresetsDialog();
-            } else if (id == 4) {
-                showCommandVaultDialog();
-            } else if (id == 5) {
-                if (ensureBundledTool("projshare.py", "projshare") != null) {
-                    runInTerminal("python3 ~/.local/bin/projshare send .");
-                } else {
-                    mActivity.showToast("Gagal menyiapkan projshare.", true);
+        final String[] labels = new String[] {
+            "Pasang APK / XAPK / APKS",
+            "Hubungkan / Akses Termux Asli",
+            "Impor File / ZIP ke Termux",
+            "Lihat APK Terbuka -> Fix & Push",
+            "Analisa Error Terminal (AI)",
+            "Salin 30 Baris Log Terminal",
+            "Preset Perintah Boss Cepat",
+            "Brankas Perintah (Snippets)",
+            "Bagi Proyek (Wi-Fi PIN)",
+            "Terima Proyek (Wi-Fi PIN)",
+            "Web Server Lokal (Port 8080)",
+            "Cek Build GitHub Actions",
+            "Ganti Rasio Layar (Split)",
+            "Bersihkan Chat AI",
+            "Jalankan Kode Clipboard",
+            "Pasang / Cek pkg-guard",
+            "Pasang Tombol Bawah (≡ & =)",
+            AiStudioFloatingButtonService.isRunning()
+                ? "Matikan Tombol Melayang (>_)" : "Aktifkan Tombol Melayang (>_)",
+            mVoiceEngine.isEnabled()
+                ? "Suara AI: ON (Ketuk untuk Matikan)" : "Suara AI: OFF (Ketuk untuk Nyalakan)"
+        };
+        final int[] ids = new int[] {
+            19, 18, 17, 15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16
+        };
+        new AlertDialog.Builder(mActivity)
+            .setTitle("Menu Alat Termux AI Studio")
+            .setItems(labels, (dialog, which) -> {
+                int id = ids[which];
+                if (id == 19) {
+                    openApkInstallerPicker();
+                } else if (id == 18) {
+                    requestOrRunStockTermux();
+                } else if (id == 17) {
+                    openFileImportPicker();
+                } else if (id == 15) {
+                    inspectOpenedAppAndAutoFix();
+                } else if (id == 1) {
+                    analyzeTerminalErrorWithAi();
+                } else if (id == 2) {
+                    copyTerminalLogToClipboard();
+                } else if (id == 3) {
+                    showBossPresetsDialog();
+                } else if (id == 4) {
+                    showCommandVaultDialog();
+                } else if (id == 5) {
+                    if (ensureBundledTool("projshare.py", "projshare") != null) {
+                        runInTerminal("python3 ~/.local/bin/projshare send .");
+                    } else {
+                        mActivity.showToast("Gagal menyiapkan projshare.", true);
+                    }
+                } else if (id == 6) {
+                    promptReceiveProject();
+                } else if (id == 7) {
+                    runInTerminal("python3 -m http.server 8080 --bind 0.0.0.0");
+                    mActivity.showToast("Server lokal jalan di port 8080 (Ctrl+C untuk stop).", false);
+                } else if (id == 8) {
+                    runInTerminal("gh run list -L 5");
+                } else if (id == 9) {
+                    cycleSplitPreset();
+                } else if (id == 10) {
+                    mChatView.clearMessages();
+                } else if (id == 11) {
+                    promptRunClipboardCode();
+                } else if (id == 12) {
+                    if (ensureBundledTool("pkg-guard", "pkg-guard") != null) {
+                        runInTerminal("bash ~/.local/bin/pkg-guard install-wrappers && bash ~/.local/bin/pkg-guard status");
+                    } else {
+                        mActivity.showToast("Gagal menyiapkan pkg-guard.", true);
+                    }
+                } else if (id == 13) {
+                    installExtraKeysPreset();
+                } else if (id == 14) {
+                    toggleFloatingButton();
+                } else if (id == 16) {
+                    boolean on = mVoiceEngine.toggleEnabled();
+                    mActivity.showToast(on ? "Suara AI: AKTIF" : "Suara AI: MATI", false);
+                    if (on) mVoiceEngine.speakAiReply("Suara Termux AI Studio aktif.");
                 }
-            } else if (id == 6) {
-                promptReceiveProject();
-            } else if (id == 7) {
-                runInTerminal("python3 -m http.server 8080 --bind 0.0.0.0");
-                mActivity.showToast("Server lokal jalan di port 8080 (Ctrl+C untuk stop).", false);
-            } else if (id == 8) {
-                runInTerminal("gh run list -L 5");
-            } else if (id == 9) {
-                cycleSplitPreset();
-            } else if (id == 10) {
-                mChatView.clearMessages();
-            } else if (id == 11) {
-                promptRunClipboardCode();
-            } else if (id == 12) {
-                if (ensureBundledTool("pkg-guard", "pkg-guard") != null) {
-                    runInTerminal("bash ~/.local/bin/pkg-guard install-wrappers && bash ~/.local/bin/pkg-guard status");
-                } else {
-                    mActivity.showToast("Gagal menyiapkan pkg-guard.", true);
-                }
-            } else if (id == 13) {
-                installExtraKeysPreset();
-            } else if (id == 14) {
-                toggleFloatingButton();
-            } else if (id == 16) {
-                boolean on = mVoiceEngine.toggleEnabled();
-                mActivity.showToast(on ? "Suara AI: AKTIF" : "Suara AI: MATI", false);
-                if (on) mVoiceEngine.speakAiReply("Suara Termux AI Studio aktif.");
-            }
-            return true;
-        });
-        pm.show();
+            })
+            .setNegativeButton("Tutup", null)
+            .show();
     }
 
     private void showCommandVaultDialog() {

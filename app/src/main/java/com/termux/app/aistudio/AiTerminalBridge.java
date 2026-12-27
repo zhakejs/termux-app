@@ -1,5 +1,13 @@
 package com.termux.app.aistudio;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.JavascriptInterface;
@@ -55,6 +63,7 @@ public class AiTerminalBridge {
     private OriginValidator mOriginValidator;
     private Runnable mActivePollTask;
     private int mPollCounter = 0;
+    private String mLastExecutedCode = "";
 
     public AiTerminalBridge(TermuxActivity activity, Listener listener) {
         this.mActivity = activity;
@@ -148,6 +157,7 @@ public class AiTerminalBridge {
     public boolean executeInTerminal(String rawCode, final boolean allowAutoHeal) {
         final String cleaned = TerminalSecurityGuard.sanitizeCode(rawCode);
         if (cleaned.isEmpty()) return false;
+        mLastExecutedCode = cleaned;
 
         String danger = TerminalSecurityGuard.findDangerReason(cleaned);
         if (danger != null) {
@@ -302,6 +312,89 @@ public class AiTerminalBridge {
         if (mActivePollTask != null) {
             mMainHandler.removeCallbacks(mActivePollTask);
             mActivePollTask = null;
+        }
+    }
+
+    public String getLastExecutedCode() {
+        return mLastExecutedCode;
+    }
+
+    public boolean canFallbackToStockTermux() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        return mActivity.checkSelfPermission("com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public boolean executeInStockTermuxBackground(final String rawCode, final boolean allowAutoHeal) {
+        final String cleaned = TerminalSecurityGuard.sanitizeCode(rawCode);
+        if (cleaned.isEmpty() || !canFallbackToStockTermux()) return false;
+        String danger = TerminalSecurityGuard.findDangerReason(cleaned);
+        if (danger != null) {
+            if (mListener != null) mListener.onCommandBlocked(danger, cleaned);
+            return false;
+        }
+        try {
+            final Context appCtx = mActivity.getApplicationContext();
+            final int reqId = (int) (System.currentTimeMillis() & 0x7FFFFFFF);
+            final String action = appCtx.getPackageName() + ".ACTION_STOCK_TERMUX_RESULT_" + reqId;
+            final BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    try { appCtx.unregisterReceiver(this); } catch (Exception ignored) {}
+                    if (mKilled.get()) return;
+                    Bundle res = intent.getBundleExtra("result");
+                    int code = res != null ? res.getInt("exitCode", -1) : -1;
+                    String out = res != null ? res.getString("stdout", "") : "";
+                    String err = res != null ? res.getString("stderr", "") : "";
+                    String errMsg = res != null ? res.getString("errmsg", "") : "";
+                    StringBuilder combined = new StringBuilder();
+                    if (out != null && !out.trim().isEmpty()) combined.append(out.trim()).append("\n");
+                    if (err != null && !err.trim().isEmpty()) combined.append(err.trim()).append("\n");
+                    if (errMsg != null && !errMsg.trim().isEmpty()) combined.append(errMsg.trim()).append("\n");
+                    final String text = combined.toString().trim();
+                    final int finalCode = code;
+                    mMainHandler.post(() -> {
+                        if (mKilled.get() || mListener == null) return;
+                        if (!text.isEmpty()) {
+                            String preview = text.length() > 1200 ? text.substring(text.length() - 1200) : text;
+                            mListener.onTerminalStatus("TERMUX_ASLI", "[Output Termux Asli]\n" + preview);
+                        }
+                        mListener.onTerminalExitCode(finalCode, text, allowAutoHeal);
+                    });
+                }
+            };
+            IntentFilter filter = new IntentFilter(action);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                appCtx.registerReceiver(receiver, filter);
+            }
+
+            Intent cbIntent = new Intent(action);
+            cbIntent.setPackage(appCtx.getPackageName());
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent pi = PendingIntent.getBroadcast(appCtx, reqId, cbIntent, flags);
+
+            Intent runIntent = new Intent("com.termux.RUN_COMMAND");
+            runIntent.setClassName("com.termux", "com.termux.app.RunCommandService");
+            runIntent.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+            runIntent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-lc", cleaned});
+            runIntent.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+            runIntent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+            runIntent.putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi);
+
+            if (mListener != null) mListener.onTerminalStatus("FALLBACK", "Menjalankan di Termux asli (background)...");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appCtx.startForegroundService(runIntent);
+            } else {
+                appCtx.startService(runIntent);
+            }
+            return true;
+        } catch (Exception e) {
+            if (mListener != null) {
+                mListener.onTerminalStatus("ERR_FB", "Gagal fallback ke Termux asli: " + e.getMessage());
+            }
+            return false;
         }
     }
 

@@ -125,10 +125,16 @@ public class RoleRouterEngine {
 
     public List<String> getAvailableAllModels() {
         Set<String> set = new LinkedHashSet<>(getAvailableGeminiModels());
+        set.add("Gemini 2.0 Flash Thinking");
+        set.add("Gemini 2.0 Flash");
         set.add("DeepSeek (DeepThink R1)");
-        set.add("DeepSeek (Chat)");
-        set.add("Claude");
-        set.add("ChatGPT");
+        set.add("DeepSeek (V3 Chat)");
+        set.add("Claude (Sonnet)");
+        set.add("Claude (Opus)");
+        set.add("Claude (Haiku)");
+        set.add("ChatGPT (Auto)");
+        set.add("ChatGPT (GPT-4o)");
+        set.add("ChatGPT (o3 / Reasoning)");
         return new ArrayList<>(set);
     }
 
