@@ -1,63 +1,66 @@
 #!/usr/bin/env bash
 set -e
-echo "============================================"
-echo "   Termux AI Studio - HP Jadi Server"
-echo "============================================"
-echo " 1) Web / File Server Lokal (Wi-Fi Port 8080)"
-echo " 2) Server Publik ke Internet (HTTPS gratis)"
-echo " 3) SSH Server Remote Control (Port 8022)"
-echo " 0) Keluar"
-echo "============================================"
-CHOICE="${1:-}"
-if [ -z "$CHOICE" ]; then
-  read -rp "Pilih mode [0-3]: " CHOICE
-fi
+WEB_DIR="$HOME/work"
+[ -d "$WEB_DIR" ] || WEB_DIR="/sdcard/Workspace"
+mkdir -p "$WEB_DIR"
 
 get_ip() {
   python3 -c "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect(('8.8.8.8',80)); print(s.getsockname()[0]); s.close()" 2>/dev/null || echo "127.0.0.1"
 }
 
-case "$CHOICE" in
-  1|local)
-    DIR="${2:-$HOME/work}"
-    [ -d "$DIR" ] || DIR="$HOME"
+echo "=== Termux AI Studio — Phone Server ==="
+echo "Folder web aktif: $WEB_DIR"
+echo "  [1] Web Server Wi-Fi Lokal (port 8080)"
+echo "  [2] Web Server + Tunnel HTTPS Publik (cloudflared / localhost.run)"
+echo "  [3] SSH Server HP (port 8022)"
+echo "  [0] Keluar"
+read -rp "Pilih [0-3]: " MODE
+
+SRV_PID=""
+cleanup() {
+  [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+start_http() {
+  python3 -m http.server 8080 --directory "$WEB_DIR" >/dev/null 2>&1 &
+  SRV_PID=$!
+  sleep 1
+  if ! kill -0 "$SRV_PID" 2>/dev/null; then
+    echo "[!] Gagal menyalakan HTTP server di port 8080 (port mungkin sedang dipakai)."
+    exit 1
+  fi
+}
+
+case "$MODE" in
+  1)
     IP=$(get_ip)
-    echo "[Server Lokal] Folder: $DIR"
-    echo "Buka dari HP/Laptop 1 Wi-Fi: http://$IP:8080"
-    echo "Tekan Ctrl+C untuk berhenti."
-    cd "$DIR" && python3 -m http.server 8080 --bind 0.0.0.0
+    echo "[*] Menyalakan HTTP server di http://${IP}:8080 (Ctrl+C untuk berhenti)"
+    exec python3 -m http.server 8080 --directory "$WEB_DIR"
     ;;
-  2|public)
-    DIR="${2:-$HOME/work}"
-    [ -d "$DIR" ] || DIR="$HOME"
-    echo "[Server Publik] Folder: $DIR (Port 8080 -> Tunnel HTTPS Publik)"
-    echo "Tekan Ctrl+C untuk berhenti."
-    (cd "$DIR" && python3 -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1) &
-    SRV_PID=$!
-    trap "kill $SRV_PID 2>/dev/null || true" EXIT
-    sleep 1
+  2)
+    start_http
     if command -v cloudflared >/dev/null 2>&1; then
+      echo "[*] Membuka tunnel publik via cloudflared..."
       cloudflared tunnel --url http://127.0.0.1:8080
     elif command -v ssh >/dev/null 2>&1; then
-      echo "Membuka tunnel publik gratis via localhost.run (tunggu link https://... muncul)..."
-      ssh -o StrictHostKeyChecking=no -R 80:localhost:8080 nokey@localhost.run
+      echo "[*] Membuka tunnel HTTPS publik via localhost.run (Ctrl+C untuk berhenti)..."
+      ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -R 80:127.0.0.1:8080 nokey@localhost.run
     else
-      echo "[!] Butuh 'openssh' atau 'cloudflared'. Jalankan 'pkg install openssh' dulu."
+      echo "[!] cloudflared maupun ssh tidak ditemukan. Pasang openssh terlebih dahulu."
       exit 1
     fi
     ;;
-  3|ssh)
+  3)
     if ! command -v sshd >/dev/null 2>&1; then
-      echo "[!] OpenSSH belum terpasang. Jalankan 'pkg install openssh' dulu."
+      echo "[!] openssh belum terpasang. Jalankan: pkg install openssh"
       exit 1
     fi
-    IP=$(get_ip)
-    USER_NAME=$(whoami)
     sshd
-    echo "[SSH Server] Aktif! Login dari PC/Laptop:"
-    echo "  ssh $USER_NAME@$IP -p 8022"
-    echo "  (Set password dulu pakai perintah 'passwd' jika belum pernah.)"
+    IP=$(get_ip)
+    echo "[*] SSH Server aktif di: ssh $(whoami)@${IP} -p 8022"
+    echo "    (Jalankan 'passwd' jika belum mengatur kata sandi SSH)"
     ;;
-  0) exit 0 ;;
-  *) echo "Pilihan tidak dikenal: $CHOICE" ;;
+  0|"") exit 0 ;;
+  *) echo "[!] Pilihan tidak valid."; exit 1 ;;
 esac

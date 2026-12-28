@@ -155,33 +155,36 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private void fixInitPropertiesAndSyncOtaAsync() {
         Thread t = new Thread(() -> {
             try {
-                File initProp = new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/profile.d/init-termux-properties.sh");
+                java.io.File initProp = new java.io.File(TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/profile.d/init-termux-properties.sh");
                 if (initProp.exists() && initProp.canWrite()) {
                     StringBuilder sb = new StringBuilder();
-                    try (BufferedReader br = new BufferedReader(new FileReader(initProp))) {
+                    try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(initProp))) {
                         String ln;
-                        while ((ln = br.readLine()) != null) sb.append(ln).append('\n');
+                        while ((ln = br.readLine()) != null) sb.append(ln).append('
+');
                     }
                     String raw = sb.toString();
                     if (raw.contains("/data/data/com.termux/files/")) {
                         String fixed = raw
                             .replace("/data/data/com.termux/files/home", "$HOME")
                             .replace("/data/data/com.termux/files/usr", "$PREFIX");
-                        try (FileOutputStream fos = new FileOutputStream(initProp)) {
-                            fos.write(fixed.getBytes(StandardCharsets.UTF_8));
+                        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(initProp)) {
+                            fos.write(fixed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                         }
                     }
                 }
-                File binDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH + "/.local/bin");
+                java.io.File binDir = new java.io.File(TermuxConstants.TERMUX_HOME_DIR_PATH + "/.local/bin");
                 if (!binDir.exists()) binDir.mkdirs();
                 String base = "https://raw.githubusercontent.com/zhakejs/termux-app/master/ota/";
-                downloadOtaFile(base + "motd.txt", new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/motd"), false);
-                downloadOtaFile(base + "ai-hub.sh", new File(binDir, "ai-hub"), true);
-                downloadOtaFile(base + "pc-emu.sh", new File(binDir, "pc-emu"), true);
-                downloadOtaFile(base + "phone-server.sh", new File(binDir, "phone-server"), true);
-                downloadOtaFile(base + "ota-sync.sh", new File(binDir, "ota-sync"), true);
+                downloadOtaFile(base + "motd.txt", new java.io.File(TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/motd"), false);
+                downloadOtaFile(base + "ai-hub.sh", new java.io.File(binDir, "ai-hub"), true);
+                downloadOtaFile(base + "pc-emu.sh", new java.io.File(binDir, "pc-emu"), true);
+                downloadOtaFile(base + "tvm.sh", new java.io.File(binDir, "tvm"), true);
+                downloadOtaFile(base + "vm.sh", new java.io.File(binDir, "vm"), true);
+                downloadOtaFile(base + "phone-server.sh", new java.io.File(binDir, "phone-server"), true);
+                downloadOtaFile(base + "ota-sync.sh", new java.io.File(binDir, "ota-sync"), true);
                 if ("/data/data/com.termux.aistudio/files/usr".equals(TermuxConstants.TERMUX_PREFIX_DIR_PATH)) {
-                    downloadOtaFile(base + "pkg-wrapper.sh", new File(binDir, "pkg"), true);
+                    downloadOtaFile(base + "pkg-wrapper.sh", new java.io.File(binDir, "pkg"), true);
                 }
             } catch (Exception ignored) {}
         }, "aistudio-ota-sync");
@@ -189,20 +192,33 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         t.start();
     }
 
-    private void downloadOtaFile(String urlStr, File dest, boolean executable) {
+    private void downloadOtaFile(String urlStr, java.io.File dest, boolean executable) {
+        java.io.File parent = dest.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        java.io.File tmp = new java.io.File(parent, dest.getName() + ".tmp");
+        java.net.HttpURLConnection conn = null;
         try {
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(urlStr).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(6000);
+            conn = (java.net.HttpURLConnection) new java.net.URL(urlStr + "?t=" + System.currentTimeMillis()).openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
             conn.setUseCaches(false);
             if (conn.getResponseCode() != 200) return;
-            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(dest)) {
+            try (java.io.InputStream is = conn.getInputStream(); java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
                 byte[] buf = new byte[4096];
                 int n;
                 while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
             }
-            if (executable) dest.setExecutable(true, false);
-        } catch (Exception ignored) {}
+            if (tmp.length() > 0) {
+                if (executable) tmp.setExecutable(true, false);
+                if (!tmp.renameTo(dest)) tmp.delete();
+            } else {
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+            if (tmp.exists()) tmp.delete();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private void bindViews() {
@@ -1028,6 +1044,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private void showToolsMenu(View anchor) {
         final String[] labels = new String[] {
             "Cloud Hub Fitur GitHub (ai-hub)",
+            "Terminal VM Headless (tvm)",
             "HP Jadi Server (Lokal / Publik / SSH)",
             "PC Emulator (Desktop / Wine / QEMU)",
             "Sinkron Live OTA (Tanpa Install APK)",
@@ -1062,6 +1079,8 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 int id = ids[which];
                 if (id == 20) {
                     runInTerminal("ai-hub");
+                } else if (id == 24) {
+                    runInTerminal("tvm");
                 } else if (id == 23) {
                     runInTerminal("phone-server");
                 } else if (id == 21) {

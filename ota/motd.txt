@@ -1,26 +1,12 @@
+
 Welcome to Termux AI Studio!
 
-Repo:       https://github.com/zhakejs/termux-app
-Releases:   https://github.com/zhakejs/termux-app/releases
-Cloud Hub:  ai-hub      (fitur cloud on-demand dari GitHub)
-Update APK: aiupdate
+Perintah Utama AI Studio:
+  ai-hub        : Cloud Hub & katalog fitur on-demand
+  tvm           : Terminal VM headless (Alpine+Docker/Debian/Ubuntu)
+  vm            : VM OS Store + Desktop X11 + Wine (.exe)
+  phone-server  : Web server Wi-Fi, tunnel HTTPS publik, SSH
+  pkg <aksi>    : Smart pkg (otomatis ke Stock Termux / Debian)
+  ota-sync      : Sinkron pembaruan skrip OTA terbaru
 
-Working with packages (AI Studio):
-
- - Search:  pkg search <query>
- - Install: pkg install <package>
- - Upgrade: pkg upgrade
-
-Subscribing to additional repositories:
-
- - Root:    pkg install root-repo
- - X11:     pkg install x11-repo
-
-PC Emulator, Server & Linux (On-Demand, hemat memori):
-
- - Hub:     ai-hub        (katalog fitur cloud terbaru)
- - Emulasi: pc-emu        (Desktop XFCE / Wine .exe / QEMU)
- - Server:  phone-server  (HP jadi Server Lokal / Publik / SSH)
- - Debian:  pd login debian
-
-Report issues at https://github.com/zhakejs/termux-app/issues
+Penyimpanan bersama: ~/work <-> /sdcard/Workspace

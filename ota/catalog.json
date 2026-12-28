@@ -1,37 +1,37 @@
 {
-  "version": "1.1.0",
-  "repo": "https://raw.githubusercontent.com/zhakejs/termux-app/master",
-  "features": [
+  "version": "1.7.5",
+  "hub": "Termux AI Studio Live OTA Cloud Hub",
+  "storage": "/sdcard/Workspace",
+  "modules": [
+    {
+      "id": "tvm",
+      "name": "Terminal VM (Headless)",
+      "cmd": "tvm store",
+      "desc": "Alpine+Docker, Debian, Ubuntu ARM64 tanpa GUI + akses /mnt/work & /mnt/sdcard"
+    },
+    {
+      "id": "vm",
+      "name": "VM OS Store & PC Emulator",
+      "cmd": "vm store",
+      "desc": "TinyCore x86, ReactOS, Custom/Windows ISO + SMB \\\\10.0.2.4\\qemu + XFCE4/Wine"
+    },
     {
       "id": "phone-server",
-      "name": "HP Jadi Server (Web Lokal / Publik HTTPS / SSH)",
-      "url": "ota/phone-server.sh",
-      "cmd": "bash"
+      "name": "Phone Server & Tunnel",
+      "cmd": "phone-server",
+      "desc": "HTTP Wi-Fi (8080), Tunnel HTTPS publik, SSH (8022)"
     },
     {
-      "id": "pc-emu",
-      "name": "PC Emulator Hub (Desktop XFCE / Wine .exe / QEMU)",
-      "url": "ota/pc-emu.sh",
-      "cmd": "bash"
-    },
-    {
-      "id": "setup-proot",
-      "name": "Install Linux Debian Penuh Mandiri (proot-distro)",
-      "url": "scripts/setup-proot.sh",
-      "cmd": "bash"
+      "id": "pkg",
+      "name": "Smart pkg Wrapper",
+      "cmd": "pkg search nano",
+      "desc": "Meneruskan pkg ke Stock Termux (tux) atau fallback Debian apt"
     },
     {
       "id": "ota-sync",
-      "name": "Sinkron Live OTA (MOTD, pkg, ai-hub, phone-server)",
-      "url": "ota/ota-sync.sh",
-      "cmd": "bash"
-    },
-    {
-      "id": "clean-apk",
-      "name": "Bersihkan Sisa APK Update di Download",
-      "url": "ota/pc-emu.sh",
-      "args": "4",
-      "cmd": "bash"
+      "name": "Live OTA Sync",
+      "cmd": "ota-sync",
+      "desc": "Unduh pembaruan skrip & auto-router terbaru dari GitHub"
     }
   ]
 }

@@ -1,13 +1,40 @@
-#!/data/data/com.termux.aistudio/files/usr/bin/bash
+#!/usr/bin/env bash
 set -e
-if [ -x "$HOME/.local/bin/tux" ] || command -v tux >/dev/null 2>&1; then
-  exec tux pkg "$@"
+
+_shq() {
+  local s="$1"
+  printf "'%s'" "${s//\'/\'\\\'\'}"
+}
+
+if [ $# -eq 0 ]; then
+  echo "Pemakaian: pkg <install|upgrade|search|uninstall|list-installed|root-repo|x11-repo> [paket...]"
+  exit 0
 fi
-if [ -x "$PREFIX/bin/pkg.orig" ] && [ "$PREFIX" = "/data/data/com.termux/files/usr" ]; then
-  exec "$PREFIX/bin/pkg.orig" "$@"
+
+if command -v tux >/dev/null 2>&1; then
+  qargs=""
+  for a in "$@"; do qargs+=" $(_shq "$a")"; done
+  exec tux "pkg${qargs}"
 fi
-echo "[Termux AI Studio] Smart pkg:"
-echo "  - Agar 'pkg $*' berjalan native: pasang Termux standar (F-Droid) dengan allow-external-apps=true."
-echo "  - Tanpa Termux standar: pakai Debian mandiri -> ketik 'pd login debian' lalu 'apt install ...'"
-echo "  - Atau ketik 'ai-hub' untuk fitur cloud on-demand dari GitHub."
+
+PD_BIN=$(command -v pd 2>/dev/null || command -v proot-distro 2>/dev/null || true)
+if [ -n "$PD_BIN" ]; then
+  sub="$1"
+  shift
+  case "$sub" in
+    root-repo|x11-repo)
+      echo "[pkg] Stock Termux (tux) tidak terdeteksi. '$sub' khusus repo Termux — di Debian gunakan apt standar."
+      exit 1
+      ;;
+    install|in|i) exec "$PD_BIN" login debian -- apt-get install -y "$@" ;;
+    uninstall|remove|rm) exec "$PD_BIN" login debian -- apt-get remove -y "$@" ;;
+    upgrade|up) exec "$PD_BIN" login debian -- bash -c 'apt-get update && apt-get upgrade -y' ;;
+    update) exec "$PD_BIN" login debian -- apt-get update ;;
+    search|se) exec "$PD_BIN" login debian -- apt-cache search "$@" ;;
+    list-installed) exec "$PD_BIN" login debian -- dpkg --get-selections ;;
+    *) echo "[pkg] Perintah '$sub' belum didukung pada mode fallback Debian."; exit 1 ;;
+  esac
+fi
+
+echo "[!] Baik Stock Termux (tux) maupun Debian (proot-distro) belum siap."
 exit 1
