@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/data/data/com.termux.aistudio/files/usr/bin/bash
 set -e
 BASE="https://raw.githubusercontent.com/zhakejs/termux-app/master/ota"
 mkdir -p "$HOME/.local/bin"

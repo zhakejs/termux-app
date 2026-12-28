@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/data/data/com.termux.aistudio/files/usr/bin/bash
 set -e
 VM_DIR="/sdcard/Workspace/.aistudio-vms"
 LAST_TVM_FILE="$VM_DIR/.last_tvm"

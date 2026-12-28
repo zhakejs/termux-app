@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/data/data/com.termux.aistudio/files/usr/bin/bash
 set -e
 
 _shq() {
