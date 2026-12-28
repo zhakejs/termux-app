@@ -199,10 +199,31 @@ case "$CMD" in
       'alpine-virt-[0-9.]+-aarch64\.iso' "$VM_DIR/alpine.qcow2" "60"
     ;;
   debian)
-    boot_arm64_tvm "debian" "$VM_DIR/debian-netinst-arm64.iso" \
-      "https://cdimage.debian.org/debian-cd/current/arm64/iso-cd/" \
-      "https://cdimage.debian.org/debian-cd/current/arm64/iso-cd/" \
-      'debian-[0-9.]+-arm64-netinst\.iso' "$VM_DIR/debian.qcow2" "650"
+    IMG="$VM_DIR/debian-13-nocloud.qcow2"
+    check_debian_storage
+    mkdir -p "$VM_DIR"
+    if [ ! -f "$IMG" ]; then
+      confirm "Unduh Debian 13 ARM64 siap pakai (~270 MB, tanpa installer)?"
+      curl -fL --progress-bar "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-nocloud-arm64.qcow2" -o "$IMG.tmp" && mv -f "$IMG.tmp" "$IMG"
+      echo "[*] Boot pertama: isi password root saat diminta (jangan di-skip), lalu login sebagai root."
+    fi
+    echo "[tvm] Menjalankan Debian 13 ARM64 (RAM 768MB, /mnt/work -> /sdcard/Workspace)..."
+    echo "      Keluar aman: ketik 'poweroff' di dalam VM (atau darurat: Ctrl+A lalu X)."
+    BOOT_CMD='
+      command -v qemu-system-aarch64 >/dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-system-arm qemu-utils qemu-efi-aarch64; }
+      BIOS=""
+      for b in "/sdcard/Workspace/.aistudio-vms/QEMU_EFI.fd" "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd" "${PREFIX:-/usr}/share/qemu/edk2-aarch64-code.fd"; do
+        [ -f "$b" ] && BIOS="$b" && break
+      done
+      [ -n "$BIOS" ] || { echo "[!] UEFI firmware tidak ditemukan."; exit 1; }
+      command -v qemu-img >/dev/null 2>&1 && qemu-img resize "$1" 10G >/dev/null 2>&1 || true
+      exec qemu-system-aarch64 -M virt -cpu cortex-a53 -smp 2 -m 768 -bios "$BIOS"         -drive file="$1",if=virtio,format=qcow2         -netdev user,id=n1,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n1         -virtfs local,path=/sdcard/Workspace,mount_tag=work,security_model=none -nographic
+    '
+    if command -v qemu-system-aarch64 >/dev/null 2>&1; then
+      bash -c "$BOOT_CMD" _ "$IMG"
+    else
+      run_in_debian "$BOOT_CMD" "$IMG"
+    fi
     ;;
   ubuntu)
     boot_arm64_tvm "ubuntu" "$VM_DIR/ubuntu-24.04-server-arm64.iso" \

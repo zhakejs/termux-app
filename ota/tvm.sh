@@ -226,6 +226,15 @@ case "$1" in
     ;;
   sync-up) sync_cloud up ;;
   sync-down) sync_cloud down ;;
+  stop)
+    if [ -f "$CLOUD_CFG" ]; then
+      source "$CLOUD_CFG"
+      if [ "${CLOUD_TYPE:-}" = "codespace" ] && command -v gh >/dev/null 2>&1; then
+        [ -n "${CS_NAME:-}" ] && exec gh codespace stop -c "$CS_NAME" || exec gh codespace stop
+      fi
+    fi
+    echo "[tvm] Tidak ada Codespace aktif untuk dimatikan."; exit 0
+    ;;
 esac
 
 if [ $# -eq 1 ]; then
