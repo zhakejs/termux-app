@@ -48,6 +48,12 @@ public class AiTabPoolManager {
         void onReady(WebView webView);
     }
 
+    public interface StatusListener {
+        void onTabStatus(String tabKey, String badge, String message, boolean isError);
+    }
+
+    private static final long LOAD_TIMEOUT_MS = 18_000L;
+
     private final TermuxActivity mActivity;
     private final FrameLayout mContainer;
     private final Object mJsBridge;
@@ -61,7 +67,9 @@ public class AiTabPoolManager {
     private final Map<String, Long> mLastActive = new HashMap<>();
     private final Map<String, OnPageReadyAction> mPendingActions = new HashMap<>();
     private final Map<String, Runnable> mScheduledReadyRunnables = new HashMap<>();
+    private final Map<String, Runnable> mTimeoutRunnables = new HashMap<>();
 
+    private StatusListener mStatusListener;
     private String mActiveTab = TAB_GEMINI;
     private WebView mPopupWebView = null;
 
@@ -85,6 +93,47 @@ public class AiTabPoolManager {
 
         CookieManager.getInstance().setAcceptCookie(true);
         mHandler.postDelayed(mSleepSweeper, SWEEP_INTERVAL_MS);
+    }
+
+    public void setStatusListener(StatusListener listener) {
+        this.mStatusListener = listener;
+    }
+
+    private void emitStatus(String tabKey, String badge, String message, boolean isError) {
+        if (mStatusListener != null) {
+            mHandler.post(() -> mStatusListener.onTabStatus(tabKey, badge, message, isError));
+        }
+    }
+
+    public boolean isTabLoaded(String tabKey) {
+        return Boolean.TRUE.equals(mPageLoaded.get(tabKey)) && !Boolean.TRUE.equals(mSleeping.get(tabKey));
+    }
+
+    public void prewarmTab(final String tabKey) {
+        if (!mDefaultUrls.containsKey(tabKey)) return;
+        if (mWebViews.containsKey(tabKey) && !Boolean.TRUE.equals(mSleeping.get(tabKey))) return;
+        wakeAndRun(tabKey, false, null);
+    }
+
+    private void scheduleLoadTimeout(final String tabKey) {
+        cancelLoadTimeout(tabKey);
+        Runnable t = () -> {
+            mTimeoutRunnables.remove(tabKey);
+            if (mPendingActions.containsKey(tabKey)) {
+                mPendingActions.remove(tabKey);
+                String name = getDisplayName(tabKey);
+                emitStatus(tabKey, "TAB?",
+                    "Tab " + name + " belum terbuka / tidak merespons (18 detik). Ketuk [Web/Login] -> " + name + " untuk membuka atau login.",
+                    true);
+            }
+        };
+        mTimeoutRunnables.put(tabKey, t);
+        mHandler.postDelayed(t, LOAD_TIMEOUT_MS);
+    }
+
+    private void cancelLoadTimeout(String tabKey) {
+        Runnable t = mTimeoutRunnables.remove(tabKey);
+        if (t != null) mHandler.removeCallbacks(t);
     }
 
     public String getActiveTab() {
@@ -197,7 +246,13 @@ public class AiTabPoolManager {
                 FrameLayout.LayoutParams.MATCH_PARENT
             ));
             mPageLoaded.put(tabKey, false);
-            if (action != null) mPendingActions.put(tabKey, action);
+            if (action != null) {
+                mPendingActions.put(tabKey, action);
+                emitStatus(tabKey, "LOAD",
+                    "Tab " + getDisplayName(tabKey) + " belum dibuka — memuat otomatis di latar belakang...",
+                    false);
+                scheduleLoadTimeout(tabKey);
+            }
             wv.loadUrl(mDefaultUrls.get(tabKey));
             return;
         }
@@ -208,16 +263,27 @@ public class AiTabPoolManager {
         if (Boolean.TRUE.equals(mSleeping.get(tabKey))) {
             mSleeping.put(tabKey, false);
             mPageLoaded.put(tabKey, false);
-            if (action != null) mPendingActions.put(tabKey, action);
+            if (action != null) {
+                mPendingActions.put(tabKey, action);
+                emitStatus(tabKey, "WAKE",
+                    "Tab " + getDisplayName(tabKey) + " sedang tidur — membangunkan otomatis...",
+                    false);
+                scheduleLoadTimeout(tabKey);
+            }
             String url = mSavedUrls.get(tabKey);
             wv.loadUrl((url != null && isUrlMatchingTabApp(tabKey, url)) ? url : mDefaultUrls.get(tabKey));
             return;
         }
 
         if (Boolean.TRUE.equals(mPageLoaded.get(tabKey)) && isUrlMatchingTabApp(tabKey, wv.getUrl())) {
+            cancelLoadTimeout(tabKey);
             if (action != null) action.onReady(wv);
         } else if (action != null) {
             mPendingActions.put(tabKey, action);
+            emitStatus(tabKey, "LOAD",
+                "Tab " + getDisplayName(tabKey) + " belum siap — menunggu halaman selesai dimuat. Jika belum login, buka [Web/Login] -> " + getDisplayName(tabKey) + ".",
+                false);
+            scheduleLoadTimeout(tabKey);
         }
     }
 
@@ -264,10 +330,14 @@ public class AiTabPoolManager {
                 if (isUrlMatchingTabApp(tabKey, url)) {
                     mSavedUrls.put(tabKey, url);
                     mPageLoaded.put(tabKey, true);
+                    cancelLoadTimeout(tabKey);
                     view.evaluateJavascript(AiDomScriptRegistry.getObserverBootstrapJs(tabKey), null);
 
                     final OnPageReadyAction pending = mPendingActions.remove(tabKey);
                     if (pending != null) {
+                        emitStatus(tabKey, "READY",
+                            "Tab " + getDisplayName(tabKey) + " siap — mengirim perintah otomatis...",
+                            false);
                         cancelScheduledReady(tabKey);
                         Runnable r = () -> {
                             mScheduledReadyRunnables.remove(tabKey);
@@ -278,6 +348,11 @@ public class AiTabPoolManager {
                         mScheduledReadyRunnables.put(tabKey, r);
                         mHandler.postDelayed(r, 1200);
                     }
+                } else if (mPendingActions.containsKey(tabKey)) {
+                    String name = getDisplayName(tabKey);
+                    emitStatus(tabKey, "LOGIN?",
+                        "Tab " + name + " diarahkan ke halaman lain (kemungkinan perlu login/verifikasi). Ketuk [Web/Login] -> " + name + ".",
+                        true);
                 }
             }
         });
@@ -374,6 +449,10 @@ public class AiTabPoolManager {
 
     public void stopActiveGeneration() {
         mPendingActions.clear();
+        for (Runnable r : mTimeoutRunnables.values()) {
+            mHandler.removeCallbacks(r);
+        }
+        mTimeoutRunnables.clear();
         for (Runnable r : mScheduledReadyRunnables.values()) {
             mHandler.removeCallbacks(r);
         }
@@ -409,6 +488,7 @@ public class AiTabPoolManager {
     private void deepSleepTab(String key, WebView wv) {
         if (wv == null || Boolean.TRUE.equals(mSleeping.get(key))) return;
         cancelScheduledReady(key);
+        cancelLoadTimeout(key);
         mPendingActions.remove(key);
         String current = wv.getUrl();
         if (current != null && isUrlMatchingTabApp(key, current)) {
@@ -461,6 +541,10 @@ public class AiTabPoolManager {
 
     public void onDestroy() {
         mHandler.removeCallbacks(mSleepSweeper);
+        for (Runnable r : mTimeoutRunnables.values()) {
+            mHandler.removeCallbacks(r);
+        }
+        mTimeoutRunnables.clear();
         for (Runnable r : mScheduledReadyRunnables.values()) {
             mHandler.removeCallbacks(r);
         }

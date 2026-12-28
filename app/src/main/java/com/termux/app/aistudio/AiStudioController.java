@@ -102,6 +102,14 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         this.mOrchestrator = new MissionOrchestrator(activity, mRouter, mContextScanner, mChatView, this);
         this.mBridge = new AiTerminalBridge(activity, mOrchestrator);
         this.mTabPool = new AiTabPoolManager(activity, webViewContainer, mBridge);
+        this.mTabPool.setStatusListener((tabKey, badge, message, isError) -> {
+            if (badge != null && !badge.isEmpty()) onStatusBadgeUpdate(badge);
+            if (isError) {
+                mChatView.addErrorMessage("TAB " + AiTabPoolManager.getDisplayName(tabKey).toUpperCase(), message);
+            } else {
+                mChatView.addSystemMessage(message);
+            }
+        });
         this.mBridge.setOriginValidator(mTabPool::isActiveUrlTrustedForBridge);
         this.mOrchestrator.attachEngines(mTabPool, mBridge);
 
@@ -122,6 +130,10 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         ensureBundledTool("pkg-guard", "pkg-guard");
         ensureCleanBashPrompt();
         startLocalStockBridge();
+        String startModel = mRouter.isSidangModeEnabled() ? mRouter.getPlannerModel() : mRouter.getExecutorModel();
+        String startTab = mRouter.resolveTabForModel(startModel);
+        mTabPool.prewarmTab(startTab);
+        mChatView.addSystemMessage("Auto-start AI: Menyiapkan tab " + AiTabPoolManager.getDisplayName(startTab) + " di latar belakang...");
     }
 
     private void bindViews() {
