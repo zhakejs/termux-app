@@ -39,6 +39,7 @@
 
                     <!-- Bar Navigasi Atas -->
                     <LinearLayout
+                        android:id="@+id/aistudio_nav_bar"
                         android:layout_width="match_parent"
                         android:layout_height="34dp"
                         android:background="#1B2230"
@@ -134,6 +135,18 @@
                             android:textColor="#4FD1C5"
                             android:textSize="12sp" />
                     </LinearLayout>
+
+                    <!-- Bar Mode AI Lipat (khusus Landscape, dibuka/tutup lewat tombol ▼/▲) -->
+                    <LinearLayout
+                        android:id="@+id/aistudio_land_mode_bar"
+                        android:layout_width="match_parent"
+                        android:layout_height="30dp"
+                        android:background="#171E2B"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp"
+                        android:visibility="gone" />
 
                     <!-- Tab Pilih Web AI (muncul saat mode Web/Login aktif) -->
                     <LinearLayout
@@ -242,9 +255,8 @@
                                 android:padding="8dp" />
                         </ScrollView>
                     </FrameLayout>
-                </LinearLayout>
 
-                <!-- BILAH TENGAH: KONTROL BOSS, STATUS & KILL SWITCH -->
+                    <!-- BILAH KONTROL BOSS, STATUS & KILL SWITCH -->
                 <LinearLayout
                     android:id="@+id/aistudio_boss_bar"
                     android:layout_width="match_parent"
@@ -328,6 +340,23 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                </LinearLayout>
+
+                <!-- Garis Pemisah Dinamis (Horizontal di Portrait, Vertikal di Landscape) -->
+                <View
+                    android:id="@+id/aistudio_split_divider"
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="#2B3648" />
+
+                <!-- PANEL TERMINAL (Bawah di Portrait, Kiri di Landscape) -->
+                <LinearLayout
+                    android:id="@+id/aistudio_terminal_pane"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="55"
+                    android:orientation="vertical">
+
                 <!-- QUICK-TRIGGER BAR (SINKRON OTOMATIS DENGAN FILE/FOLDER TERMUX) -->
                 <LinearLayout
                     android:id="@+id/aistudio_trigger_bar_row"
@@ -367,18 +396,12 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Garis Pemisah -->
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="#2B3648" />
-
-                <!-- 55% BAWAH: TERMINAL VIEW TERMUX ASLI -->
+                <!-- TERMINAL VIEW TERMUX ASLI -->
                 <FrameLayout
                     android:id="@+id/aistudio_terminal_container"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_weight="55">
+                    android:layout_weight="1">
 
                     <com.termux.view.TerminalView
                         android:id="@+id/terminal_view"
@@ -391,6 +414,7 @@
                         android:scrollbarThumbVertical="@android:color/darker_gray"
                         android:scrollbars="vertical" />
                 </FrameLayout>
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Extra Keys Toolbar Asli Termux -->

@@ -6,6 +6,7 @@ import android.speech.RecognizerIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -62,8 +63,16 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private final AiTabPoolManager mTabPool;
     private final AiVoiceEngine mVoiceEngine;
 
+    private LinearLayout mSplitContainer;
     private LinearLayout mTopPanel;
+    private LinearLayout mNavBar;
+    private LinearLayout mLandModeBar;
+    private LinearLayout mTerminalPane;
+    private View mSplitDivider;
     private FrameLayout mTerminalContainer;
+    private Button mBtnModels;
+    private boolean mIsLandscape = false;
+    private boolean mLandModesExpanded = false;
     private FrameLayout mWorkspaceStack;
     private ScrollView mChatScroll;
     private LinearLayout mWebTabStrip;
@@ -119,7 +128,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     }
 
     public boolean isShowingWebView() {
-        return mShowingWeb && !mIsCollapsed;
+        return mShowingWeb && (mIsLandscape || !mIsCollapsed);
     }
 
     public void onBootstrapReady() {
@@ -137,7 +146,12 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     }
 
     private void bindViews() {
+        mSplitContainer = mActivity.findViewById(R.id.aistudio_split_container);
         mTopPanel = mActivity.findViewById(R.id.aistudio_top_panel);
+        mNavBar = mActivity.findViewById(R.id.aistudio_nav_bar);
+        mLandModeBar = mActivity.findViewById(R.id.aistudio_land_mode_bar);
+        mTerminalPane = mActivity.findViewById(R.id.aistudio_terminal_pane);
+        mSplitDivider = mActivity.findViewById(R.id.aistudio_split_divider);
         mTerminalContainer = mActivity.findViewById(R.id.aistudio_terminal_container);
         mWorkspaceStack = mActivity.findViewById(R.id.aistudio_workspace_stack);
         mChatScroll = mActivity.findViewById(R.id.aistudio_chat_scroll);
@@ -166,8 +180,8 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             });
         }
 
-        Button btnModels = mActivity.findViewById(R.id.aistudio_btn_models);
-        if (btnModels != null) btnModels.setOnClickListener(v -> showModelAndSidangDialog());
+        mBtnModels = mActivity.findViewById(R.id.aistudio_btn_models);
+        if (mBtnModels != null) mBtnModels.setOnClickListener(v -> showModelAndSidangDialog());
 
         Button btnDrawer = mActivity.findViewById(R.id.aistudio_btn_drawer);
         if (btnDrawer != null) {
@@ -370,41 +384,129 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         }
     }
 
-    private void applySplitWeights() {
-        if (mTopPanel == null || mTerminalContainer == null || mWorkspaceStack == null) return;
-        LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) mTopPanel.getLayoutParams();
-        LinearLayout.LayoutParams termLp = (LinearLayout.LayoutParams) mTerminalContainer.getLayoutParams();
+    public void onConfigurationChanged(Configuration newConfig) {
+        applySplitWeights();
+    }
 
-        if (mIsCollapsed) {
-            mWorkspaceStack.setVisibility(View.GONE);
-            if (mWebTabStrip != null) mWebTabStrip.setVisibility(View.GONE);
-            topLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-            topLp.weight = 0f;
-            termLp.height = 0;
-            termLp.weight = 100f;
-            if (mBtnCollapse != null) mBtnCollapse.setText("▼");
+    private boolean isLandscapeNow() {
+        return mActivity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void moveButtonToParent(Button btn, LinearLayout target, int insertIdx, float weight) {
+        if (btn == null || target == null) return;
+        if (btn.getParent() == target) return;
+        if (btn.getParent() instanceof ViewGroup) {
+            ((ViewGroup) btn.getParent()).removeView(btn);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight);
+        if (insertIdx >= 0 && insertIdx <= target.getChildCount()) {
+            target.addView(btn, insertIdx, lp);
         } else {
-            mWorkspaceStack.setVisibility(View.VISIBLE);
-            if (mWebTabStrip != null) mWebTabStrip.setVisibility(mShowingWeb ? View.VISIBLE : View.GONE);
-            topLp.height = 0;
-            termLp.height = 0;
-            if (mShowingWeb) {
-                topLp.weight = 80f;
-                termLp.weight = 20f;
-            } else if (mSplitPreset == 1) {
-                topLp.weight = 70f;
-                termLp.weight = 30f;
-            } else if (mSplitPreset == 2) {
-                topLp.weight = 25f;
-                termLp.weight = 75f;
-            } else {
-                topLp.weight = 45f;
-                termLp.weight = 55f;
+            target.addView(btn, lp);
+        }
+    }
+
+    private void applySplitWeights() {
+        if (mTopPanel == null || mTerminalPane == null || mWorkspaceStack == null) return;
+        boolean land = isLandscapeNow();
+        mIsLandscape = land;
+
+        if (mSplitContainer != null) {
+            int wantOrient = land ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+            if (mSplitContainer.getOrientation() != wantOrient) {
+                mSplitContainer.setOrientation(wantOrient);
             }
-            if (mBtnCollapse != null) mBtnCollapse.setText("▲");
+            View wantFirst = land ? mTerminalPane : mTopPanel;
+            if (mSplitContainer.getChildCount() > 0 && mSplitContainer.getChildAt(0) != wantFirst) {
+                mSplitContainer.removeAllViews();
+                if (land) {
+                    mSplitContainer.addView(mTerminalPane);
+                    if (mSplitDivider != null) mSplitContainer.addView(mSplitDivider);
+                    mSplitContainer.addView(mTopPanel);
+                } else {
+                    mSplitContainer.addView(mTopPanel);
+                    if (mSplitDivider != null) mSplitContainer.addView(mSplitDivider);
+                    mSplitContainer.addView(mTerminalPane);
+                }
+            }
+        }
+
+        if (mSplitDivider != null) {
+            LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) mSplitDivider.getLayoutParams();
+            if (land) {
+                dlp.width = dp(1);
+                dlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            } else {
+                dlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                dlp.height = dp(1);
+            }
+            mSplitDivider.setLayoutParams(dlp);
+        }
+
+        LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) mTopPanel.getLayoutParams();
+        LinearLayout.LayoutParams termLp = (LinearLayout.LayoutParams) mTerminalPane.getLayoutParams();
+
+        if (land) {
+            moveButtonToParent(mBtnModeSidang, mLandModeBar, 0, 1f);
+            moveButtonToParent(mBtnModels, mLandModeBar, 1, 1f);
+            mWorkspaceStack.setVisibility(View.VISIBLE);
+            if (mLandModeBar != null) mLandModeBar.setVisibility(mLandModesExpanded ? View.VISIBLE : View.GONE);
+            if (mWebTabStrip != null) mWebTabStrip.setVisibility((mShowingWeb && mLandModesExpanded) ? View.VISIBLE : View.GONE);
+            if (mBtnCollapse != null) mBtnCollapse.setText(mLandModesExpanded ? "▲" : "▼");
+            topLp.width = 0;
+            topLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            termLp.width = 0;
+            termLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            if (mSplitPreset == 1) {
+                termLp.weight = 38f;
+                topLp.weight = 62f;
+            } else if (mSplitPreset == 2) {
+                termLp.weight = 65f;
+                topLp.weight = 35f;
+            } else if (mShowingWeb) {
+                termLp.weight = 45f;
+                topLp.weight = 55f;
+            } else {
+                termLp.weight = 52f;
+                topLp.weight = 48f;
+            }
+        } else {
+            moveButtonToParent(mBtnModeSidang, mNavBar, 3, 1f);
+            moveButtonToParent(mBtnModels, mNavBar, 4, 0.9f);
+            if (mLandModeBar != null) mLandModeBar.setVisibility(View.GONE);
+            topLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            termLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            if (mIsCollapsed) {
+                mWorkspaceStack.setVisibility(View.GONE);
+                if (mWebTabStrip != null) mWebTabStrip.setVisibility(View.GONE);
+                topLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                topLp.weight = 0f;
+                termLp.height = 0;
+                termLp.weight = 100f;
+                if (mBtnCollapse != null) mBtnCollapse.setText("▼");
+            } else {
+                mWorkspaceStack.setVisibility(View.VISIBLE);
+                if (mWebTabStrip != null) mWebTabStrip.setVisibility(mShowingWeb ? View.VISIBLE : View.GONE);
+                topLp.height = 0;
+                termLp.height = 0;
+                if (mShowingWeb) {
+                    topLp.weight = 80f;
+                    termLp.weight = 20f;
+                } else if (mSplitPreset == 1) {
+                    topLp.weight = 70f;
+                    termLp.weight = 30f;
+                } else if (mSplitPreset == 2) {
+                    topLp.weight = 25f;
+                    termLp.weight = 75f;
+                } else {
+                    topLp.weight = 45f;
+                    termLp.weight = 55f;
+                }
+                if (mBtnCollapse != null) mBtnCollapse.setText("▲");
+            }
         }
         mTopPanel.setLayoutParams(topLp);
-        mTerminalContainer.setLayoutParams(termLp);
+        mTerminalPane.setLayoutParams(termLp);
     }
 
     private void updateWebTabHighlight(String activeTab) {
@@ -422,8 +524,12 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     }
 
     private void toggleCollapseTopPanel() {
-        if (mTopPanel == null || mTerminalContainer == null || mWorkspaceStack == null) return;
-        mIsCollapsed = !mIsCollapsed;
+        if (mTopPanel == null || mTerminalPane == null || mWorkspaceStack == null) return;
+        if (isLandscapeNow()) {
+            mLandModesExpanded = !mLandModesExpanded;
+        } else {
+            mIsCollapsed = !mIsCollapsed;
+        }
         applySplitWeights();
     }
 
