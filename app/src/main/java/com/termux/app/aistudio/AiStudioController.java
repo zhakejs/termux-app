@@ -160,8 +160,7 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                     StringBuilder sb = new StringBuilder();
                     try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(initProp))) {
                         String ln;
-                        while ((ln = br.readLine()) != null) sb.append(ln).append('
-');
+                        while ((ln = br.readLine()) != null) sb.append(ln).append('\n');
                     }
                     String raw = sb.toString();
                     if (raw.contains("/data/data/com.termux/files/")) {
