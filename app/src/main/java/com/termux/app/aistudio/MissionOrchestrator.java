@@ -37,6 +37,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
 
     private String mBossGoal = "";
     private String mTermuxContextSnapshot = "";
+    private String mPlannerTab = "";
     private String mPlannerDraft = "";
     private final StringBuilder mSidangFeedback = new StringBuilder();
     private final Queue<String> mAuditorQueue = new ArrayDeque<>();
@@ -66,6 +67,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
 
         mMissionActive = true;
         mBossGoal = bossPrompt;
+        mPlannerTab = "";
         mPlannerDraft = "";
         mSidangFeedback.setLength(0);
         mAuditorQueue.clear();
@@ -94,13 +96,14 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
                         + "TUGAS BOSS: " + mBossGoal + "\n\n"
                         + "INSTRUKSI:\n"
                         + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
-                        + "2. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).")
+                        + "2. DILARANG bertanya balik ke pengguna. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).")
                     : ("Kamu adalah Eksekutor Termux otomatis.\n"
                         + mTermuxContextSnapshot + "\n\n"
                         + "TUGAS BOSS: " + mBossGoal + "\n\n"
                         + "ATURAN WAJIB: Jawab HANYA dengan SATU blok kode ```bash ... ``` yang aman (tanpa rm -rf) dan siap langsung dijalankan di Termux.");
 
                 final String targetTab = mRouter.resolveTabForModel(activeModel);
+                if (sidangOn) mPlannerTab = targetTab;
                 final String targetDomModel = mRouter.resolveDomModelName(activeModel);
                 final boolean targetDeepThink = mRouter.isDeepThinkModel(activeModel);
                 mTabPool.wakeAndRun(targetTab, true, webView ->
@@ -146,7 +149,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         if ("PLAN".equals(phaseMode)) {
             mPlannerDraft = fullText;
             if (mRouter.isSidangModeEnabled()) {
-                List<String> auditors = mRouter.getActiveAuditorQueue();
+                List<String> auditors = mRouter.getActiveAuditorQueue(mPlannerTab);
                 if (!auditors.isEmpty()) {
                     mAuditorQueue.clear();
                     mAuditorQueue.addAll(auditors);
@@ -187,12 +190,16 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         setBadge("SIDANG");
         mChatView.addSystemMessage("Sidang Koreksi: Menidurkan tab sebelumnya & membangunkan " + name + "...");
 
+        String prevFb = mSidangFeedback.length() > 0
+            ? ("\n\nCATATAN AUDITOR SEBELUMNYA:\n" + clipText(mSidangFeedback.toString(), 1500))
+            : "";
         final String auditPrompt =
             "Kamu adalah Pengaudit Keamanan & Bug Linux Termux dalam rapat tim AI.\n"
             + mTermuxContextSnapshot + "\n\n"
             + "TUGAS BOSS: " + mBossGoal + "\n\n"
-            + "DRAF DARI PERENCANA:\n" + mPlannerDraft + "\n\n"
-            + "Berikan komentar singkat, temukan potensi bug/error di Android Termux, dan tuliskan koreksi konkret jika ada.";
+            + "DRAF DARI PERENCANA:\n" + clipText(mPlannerDraft, 2600) + prevFb + "\n\n"
+            + "ATURAN WAJIB: DILARANG bertanya balik ke pengguna. Jika ada detail kecil belum disebut, pilih asumsi paling aman. "
+            + "Berikan komentar singkat, temukan bug/error di Android Termux, dan tuliskan koreksi kode konkret.";
 
         final boolean deepThink = AiTabPoolManager.TAB_DEEPSEEK.equals(nextTab) && mRouter.isDeepSeekR1Enabled();
         mTabPool.wakeAndRun(nextTab, true, webView ->
@@ -216,7 +223,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         if (mSidangFeedback.length() > 0) {
             sb.append("KOMENTAR & KOREKSI SIDANG AI LAIN:\n").append(mSidangFeedback).append("\n");
         }
-        sb.append("ATURAN WAJIB: Jawab HANYA dengan SATU blok kode ```bash ... ``` yang sudah dikoreksi, aman (tanpa rm -rf), dan siap langsung dijalankan di Termux.");
+        sb.append("ATURAN WAJIB: DILARANG bertanya balik ke pengguna. Jawab HANYA dengan SATU blok kode ```bash ... ``` yang sudah dikoreksi, aman (tanpa rm -rf), dan siap langsung dijalankan di Termux.");
 
         final String execTab = mRouter.resolveTabForModel(execModel);
         final String execDomModel = mRouter.resolveDomModelName(execModel);
@@ -319,13 +326,14 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         mSelfHealAttempt++;
         setBadge("FIX #" + mSelfHealAttempt);
 
-        if (mRouter.isSidangModeEnabled() && !mRouter.getActiveAuditorQueue().isEmpty()) {
+        List<String> healAuditors = mRouter.getActiveAuditorQueue(mRouter.resolveTabForModel(mRouter.getExecutorModel()));
+        if (mRouter.isSidangModeEnabled() && !healAuditors.isEmpty()) {
             mPlannerDraft = "ERROR EKSEKUSI TERMINAL (EXIT_CODE:" + exitCode + ", Percobaan #" + mSelfHealAttempt + "/5)\n"
                 + "KODE SEBELUMNYA:\n```bash\n" + mBridge.getLastExecutedCode() + "\n```\n"
                 + "LOG ERROR:\n```\n" + terminalTailLog + "\n```";
             mSidangFeedback.setLength(0);
             mAuditorQueue.clear();
-            mAuditorQueue.addAll(mRouter.getActiveAuditorQueue());
+            mAuditorQueue.addAll(healAuditors);
             mChatView.addErrorMessage("SIDANG ERROR #" + mSelfHealAttempt,
                 "EXIT_CODE:" + exitCode + " — Mengirim error ke semua AI Sidang untuk berpendapat & perbaikan bersama...");
             dispatchNextAuditor();
@@ -386,6 +394,11 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         if (message != null && !message.isEmpty()) {
             mChatView.addSystemMessage(message);
         }
+    }
+
+    private static String clipText(String text, int maxLen) {
+        if (text == null) return "";
+        return text.length() <= maxLen ? text : (text.substring(0, maxLen) + "\n...(dipersingkat)");
     }
 
     private void setBadge(String text) {

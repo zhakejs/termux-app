@@ -445,9 +445,14 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         box.addView(spinExec);
 
         TextView lblAudit = new TextView(mActivity);
-        lblAudit.setText("AI Pengaudit dalam Mode Sidang (gantian):");
+        lblAudit.setText("AI Pengaudit Mode Sidang (maks. 2 AI biar cepat & minim bug):");
         lblAudit.setPadding(0, dp(10), 0, dp(4));
         box.addView(lblAudit);
+
+        final CheckBox cbGemini = new CheckBox(mActivity);
+        cbGemini.setText("Gemini");
+        cbGemini.setChecked(mRouter.isAuditorEnabled(AiTabPoolManager.TAB_GEMINI));
+        box.addView(cbGemini);
 
         final CheckBox cbDeepSeek = new CheckBox(mActivity);
         cbDeepSeek.setText("DeepSeek (Aktifkan DeepThink R1)");
@@ -472,11 +477,28 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 Object e = spinExec.getSelectedItem();
                 if (p != null) mRouter.setPlannerModel(p.toString());
                 if (e != null) mRouter.setExecutorModel(e.toString());
-                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_DEEPSEEK, cbDeepSeek.isChecked());
-                mRouter.setDeepSeekR1Enabled(cbDeepSeek.isChecked());
-                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_CLAUDE, cbClaude.isChecked());
-                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_CHATGPT, cbChatGpt.isChecked());
-                mActivity.showToast("Konfigurasi model & sidang disimpan.", false);
+                boolean gOn = cbGemini.isChecked();
+                boolean cOn = cbClaude.isChecked();
+                boolean dOn = cbDeepSeek.isChecked();
+                boolean xOn = cbChatGpt.isChecked();
+                int cnt = (gOn ? 1 : 0) + (cOn ? 1 : 0) + (dOn ? 1 : 0) + (xOn ? 1 : 0);
+                boolean trimmed = false;
+                if (cnt > RoleRouterEngine.MAX_AUDITORS) {
+                    trimmed = true;
+                    int kept = 0;
+                    if (gOn) kept++;
+                    if (cOn) { if (kept < RoleRouterEngine.MAX_AUDITORS) kept++; else cOn = false; }
+                    if (dOn) { if (kept < RoleRouterEngine.MAX_AUDITORS) kept++; else dOn = false; }
+                    if (xOn) { if (kept < RoleRouterEngine.MAX_AUDITORS) kept++; else xOn = false; }
+                }
+                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_GEMINI, gOn);
+                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_CLAUDE, cOn);
+                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_DEEPSEEK, dOn);
+                mRouter.setDeepSeekR1Enabled(dOn);
+                mRouter.setAuditorEnabled(AiTabPoolManager.TAB_CHATGPT, xOn);
+                mActivity.showToast(trimmed
+                    ? "Disimpan (dibatasi maks. 2 AI pengaudit agar cepat & minim bug)."
+                    : "Konfigurasi model & sidang disimpan.", false);
             })
             .setNeutralButton("Scan Akun", (d, w) -> {
                 if (mIsCollapsed) toggleCollapseTopPanel();

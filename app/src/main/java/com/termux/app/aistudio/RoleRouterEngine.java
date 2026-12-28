@@ -18,6 +18,8 @@ public class RoleRouterEngine {
     private static final String KEY_PLANNER_MODEL = "planner_model";
     private static final String KEY_EXECUTOR_MODEL = "executor_model";
     private static final String KEY_SIDANG_ENABLED = "sidang_enabled";
+    public static final int MAX_AUDITORS = 2;
+    private static final String KEY_AUDITOR_GEMINI = "auditor_gemini";
     private static final String KEY_AUDITOR_DEEPSEEK = "auditor_deepseek";
     private static final String KEY_AUDITOR_CLAUDE = "auditor_claude";
     private static final String KEY_AUDITOR_CHATGPT = "auditor_chatgpt";
@@ -69,14 +71,17 @@ public class RoleRouterEngine {
     }
 
     public boolean isAuditorEnabled(String tabKey) {
-        if (AiTabPoolManager.TAB_DEEPSEEK.equals(tabKey)) return mPrefs.getBoolean(KEY_AUDITOR_DEEPSEEK, true);
-        if (AiTabPoolManager.TAB_CLAUDE.equals(tabKey)) return mPrefs.getBoolean(KEY_AUDITOR_CLAUDE, false);
+        if (AiTabPoolManager.TAB_GEMINI.equals(tabKey)) return mPrefs.getBoolean(KEY_AUDITOR_GEMINI, true);
+        if (AiTabPoolManager.TAB_CLAUDE.equals(tabKey)) return mPrefs.getBoolean(KEY_AUDITOR_CLAUDE, true);
+        if (AiTabPoolManager.TAB_DEEPSEEK.equals(tabKey)) return mPrefs.getBoolean(KEY_AUDITOR_DEEPSEEK, false);
         if (AiTabPoolManager.TAB_CHATGPT.equals(tabKey)) return mPrefs.getBoolean(KEY_AUDITOR_CHATGPT, false);
         return false;
     }
 
     public void setAuditorEnabled(String tabKey, boolean enabled) {
-        if (AiTabPoolManager.TAB_DEEPSEEK.equals(tabKey)) {
+        if (AiTabPoolManager.TAB_GEMINI.equals(tabKey)) {
+            mPrefs.edit().putBoolean(KEY_AUDITOR_GEMINI, enabled).apply();
+        } else if (AiTabPoolManager.TAB_DEEPSEEK.equals(tabKey)) {
             mPrefs.edit().putBoolean(KEY_AUDITOR_DEEPSEEK, enabled).apply();
         } else if (AiTabPoolManager.TAB_CLAUDE.equals(tabKey)) {
             mPrefs.edit().putBoolean(KEY_AUDITOR_CLAUDE, enabled).apply();
@@ -86,10 +91,24 @@ public class RoleRouterEngine {
     }
 
     public List<String> getActiveAuditorQueue() {
+        return getActiveAuditorQueue(null);
+    }
+
+    public List<String> getActiveAuditorQueue(String excludeTab) {
         List<String> queue = new ArrayList<>();
-        if (isAuditorEnabled(AiTabPoolManager.TAB_DEEPSEEK)) queue.add(AiTabPoolManager.TAB_DEEPSEEK);
-        if (isAuditorEnabled(AiTabPoolManager.TAB_CLAUDE)) queue.add(AiTabPoolManager.TAB_CLAUDE);
-        if (isAuditorEnabled(AiTabPoolManager.TAB_CHATGPT)) queue.add(AiTabPoolManager.TAB_CHATGPT);
+        String[] order = new String[] {
+            AiTabPoolManager.TAB_GEMINI,
+            AiTabPoolManager.TAB_CLAUDE,
+            AiTabPoolManager.TAB_DEEPSEEK,
+            AiTabPoolManager.TAB_CHATGPT
+        };
+        for (String tab : order) {
+            if (tab.equals(excludeTab)) continue;
+            if (isAuditorEnabled(tab)) {
+                queue.add(tab);
+                if (queue.size() >= MAX_AUDITORS) break;
+            }
+        }
         return queue;
     }
 
