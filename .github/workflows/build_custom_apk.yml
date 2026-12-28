@@ -116,9 +116,14 @@ jobs:
         run: |
           APK_FILE=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
           cp "$APK_FILE" Termux-AI-Studio-arm64-v8a.apk
-          gh release delete v1.0.0-aistudio --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag || true
-          gh release create v1.0.0-aistudio Termux-AI-Studio-arm64-v8a.apk \
-            --repo "${GITHUB_REPOSITORY}" \
-            --latest \
-            --title "Termux AI Studio v1.0.0 (arm64-v8a) - Butuh Termux Standar untuk pkg" \
-            --notes "APK Termux AI Studio (com.termux.aistudio) untuk Android arm64-v8a. Dapat dipasang berdampingan dengan Termux asli. Untuk fitur pkg install otomatis lewat AI, pasang Termux standar (F-Droid/GitHub) dengan allow-external-apps=true. Untuk Linux Debian penuh mandiri, jalankan setup-proot.sh di README."
+          if gh release view v1.0.0-aistudio --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload v1.0.0-aistudio Termux-AI-Studio-arm64-v8a.apk \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            gh release create v1.0.0-aistudio Termux-AI-Studio-arm64-v8a.apk \
+              --repo "${GITHUB_REPOSITORY}" \
+              --latest \
+              --title "Termux AI Studio v1.0.0 (arm64-v8a) - Butuh Termux Standar untuk pkg" \
+              --notes "APK Termux AI Studio (com.termux.aistudio) untuk Android arm64-v8a."
+          fi

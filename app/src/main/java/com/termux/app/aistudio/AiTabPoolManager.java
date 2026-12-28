@@ -259,6 +259,7 @@ public class AiTabPoolManager {
 
         wv.setVisibility(View.VISIBLE);
         wv.onResume();
+        wv.resumeTimers();
 
         if (Boolean.TRUE.equals(mSleeping.get(tabKey))) {
             mSleeping.put(tabKey, false);
