@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.PopupMenu;
 import com.termux.shared.termux.TermuxConstants;
@@ -69,6 +70,11 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
     private LinearLayout mLandModeBar;
     private LinearLayout mTerminalPane;
     private View mSplitDivider;
+    private View mSplitHandle;
+    private Button mBtnToggleExtraKeys;
+    private float mCustomPortraitAiWeight = -1f;
+    private float mCustomLandTermWeight = -1f;
+    private long mLastDividerTapMs = 0L;
     private FrameLayout mTerminalContainer;
     private Button mBtnModels;
     private boolean mIsLandscape = false;
@@ -152,7 +158,20 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         mLandModeBar = mActivity.findViewById(R.id.aistudio_land_mode_bar);
         mTerminalPane = mActivity.findViewById(R.id.aistudio_terminal_pane);
         mSplitDivider = mActivity.findViewById(R.id.aistudio_split_divider);
+        mSplitHandle = mActivity.findViewById(R.id.aistudio_split_handle);
+        mBtnToggleExtraKeys = mActivity.findViewById(R.id.aistudio_btn_toggle_extrakeys);
         mTerminalContainer = mActivity.findViewById(R.id.aistudio_terminal_container);
+        SharedPreferences splitPrefs = mActivity.getSharedPreferences("aistudio_prefs", Context.MODE_PRIVATE);
+        mCustomPortraitAiWeight = splitPrefs.getFloat("split_portrait_ai", -1f);
+        mCustomLandTermWeight = splitPrefs.getFloat("split_land_term", -1f);
+        setupDraggableSplitDivider();
+        if (mBtnToggleExtraKeys != null) {
+            mBtnToggleExtraKeys.setOnClickListener(v -> {
+                mActivity.toggleTerminalToolbar();
+                updateExtraKeysToggleVisual();
+            });
+            updateExtraKeysToggleVisual();
+        }
         mWorkspaceStack = mActivity.findViewById(R.id.aistudio_workspace_stack);
         mChatScroll = mActivity.findViewById(R.id.aistudio_chat_scroll);
         mWebTabStrip = mActivity.findViewById(R.id.aistudio_web_tab_strip);
@@ -384,6 +403,87 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         }
     }
 
+    private void updateExtraKeysToggleVisual() {
+        if (mBtnToggleExtraKeys == null) return;
+        View tb = mActivity.getTerminalToolbarViewPager();
+        boolean shown = (tb != null && tb.getVisibility() == View.VISIBLE);
+        mBtnToggleExtraKeys.setText(shown ? "⌨▼" : "⌨▲");
+        mBtnToggleExtraKeys.setTextColor(Color.parseColor(shown ? "#90CDF4" : "#F6AD55"));
+    }
+
+    private void setupDraggableSplitDivider() {
+        if (mSplitDivider == null) return;
+        mSplitDivider.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private boolean moved;
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (mSplitContainer == null) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        moved = false;
+                        if (mSplitHandle != null) mSplitHandle.setAlpha(1.0f);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.abs(event.getRawX() - downX) > dp(4) || Math.abs(event.getRawY() - downY) > dp(4)) {
+                            moved = true;
+                        }
+                        int[] loc = new int[2];
+                        mSplitContainer.getLocationOnScreen(loc);
+                        boolean land = isLandscapeNow();
+                        if (land) {
+                            int totalW = mSplitContainer.getWidth();
+                            if (totalW > dp(60)) {
+                                float pct = ((event.getRawX() - loc[0]) / (float) totalW) * 100f;
+                                mCustomLandTermWeight = Math.max(15f, Math.min(85f, pct));
+                                applySplitWeights();
+                            }
+                        } else {
+                            int totalH = mSplitContainer.getHeight();
+                            if (totalH > dp(60)) {
+                                if (mIsCollapsed) mIsCollapsed = false;
+                                float pct = ((event.getRawY() - loc[1]) / (float) totalH) * 100f;
+                                mCustomPortraitAiWeight = Math.max(15f, Math.min(85f, pct));
+                                applySplitWeights();
+                            }
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (mSplitHandle != null) mSplitHandle.setAlpha(0.65f);
+                        SharedPreferences.Editor ed = mActivity.getSharedPreferences("aistudio_prefs", Context.MODE_PRIVATE).edit();
+                        if (!moved) {
+                            long now = System.currentTimeMillis();
+                            if (now - mLastDividerTapMs < 350L) {
+                                if (isLandscapeNow()) {
+                                    mCustomLandTermWeight = -1f;
+                                    ed.remove("split_land_term").apply();
+                                } else {
+                                    mCustomPortraitAiWeight = -1f;
+                                    ed.remove("split_portrait_ai").apply();
+                                }
+                                applySplitWeights();
+                                mActivity.showToast("Ukuran layar di-reset ke default", false);
+                                mLastDividerTapMs = 0L;
+                            } else {
+                                mLastDividerTapMs = now;
+                            }
+                        } else {
+                            if (isLandscapeNow()) {
+                                ed.putFloat("split_land_term", mCustomLandTermWeight).apply();
+                            } else {
+                                ed.putFloat("split_portrait_ai", mCustomPortraitAiWeight).apply();
+                            }
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
+    }
+
     public void onConfigurationChanged(Configuration newConfig) {
         applySplitWeights();
     }
@@ -434,14 +534,26 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         if (mSplitDivider != null) {
             LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) mSplitDivider.getLayoutParams();
             if (land) {
-                dlp.width = dp(1);
+                dlp.width = dp(12);
                 dlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
             } else {
                 dlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                dlp.height = dp(1);
+                dlp.height = dp(12);
             }
             mSplitDivider.setLayoutParams(dlp);
         }
+        if (mSplitHandle != null) {
+            ViewGroup.LayoutParams hlp = mSplitHandle.getLayoutParams();
+            if (land) {
+                hlp.width = dp(3);
+                hlp.height = dp(42);
+            } else {
+                hlp.width = dp(42);
+                hlp.height = dp(3);
+            }
+            mSplitHandle.setLayoutParams(hlp);
+        }
+        updateExtraKeysToggleVisual();
 
         LinearLayout.LayoutParams topLp = (LinearLayout.LayoutParams) mTopPanel.getLayoutParams();
         LinearLayout.LayoutParams termLp = (LinearLayout.LayoutParams) mTerminalPane.getLayoutParams();
@@ -457,7 +569,10 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
             topLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
             termLp.width = 0;
             termLp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            if (mSplitPreset == 1) {
+            if (mCustomLandTermWeight >= 15f && mCustomLandTermWeight <= 85f) {
+                termLp.weight = mCustomLandTermWeight;
+                topLp.weight = 100f - mCustomLandTermWeight;
+            } else if (mSplitPreset == 1) {
                 termLp.weight = 38f;
                 topLp.weight = 62f;
             } else if (mSplitPreset == 2) {
@@ -489,7 +604,10 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 if (mWebTabStrip != null) mWebTabStrip.setVisibility(mShowingWeb ? View.VISIBLE : View.GONE);
                 topLp.height = 0;
                 termLp.height = 0;
-                if (mShowingWeb) {
+                if (mCustomPortraitAiWeight >= 15f && mCustomPortraitAiWeight <= 85f) {
+                    topLp.weight = mCustomPortraitAiWeight;
+                    termLp.weight = 100f - mCustomPortraitAiWeight;
+                } else if (mShowingWeb) {
                     topLp.weight = 80f;
                     termLp.weight = 20f;
                 } else if (mSplitPreset == 1) {
