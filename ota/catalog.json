@@ -1,13 +1,13 @@
 {
-  "version": "1.7.5",
-  "hub": "Termux AI Studio Live OTA Cloud Hub",
+  "version": "1.8.4",
+  "hub": "Termux AI Studio Live OTA Cloud Hub (Secure Smart Hybrid)",
   "storage": "/sdcard/Workspace",
   "modules": [
     {
       "id": "tvm",
-      "name": "Terminal VM (Headless)",
-      "cmd": "tvm store",
-      "desc": "Alpine+Docker, Debian, Ubuntu ARM64 tanpa GUI + akses /mnt/work & /mnt/sdcard"
+      "name": "Smart Hybrid VM (Auto: HP <-> Cloud)",
+      "cmd": "tvm store / tvm cloud",
+      "desc": "Ringan jalan di HP, beban berat (Docker/Build/FFmpeg/AI) atau RAM <900MB otomatis ke Cloud"
     },
     {
       "id": "vm",
@@ -17,9 +17,9 @@
     },
     {
       "id": "phone-server",
-      "name": "Phone Server & Tunnel",
+      "name": "Phone Server & Tunnel (Aman)",
       "cmd": "phone-server",
-      "desc": "HTTP Wi-Fi (8080), Tunnel HTTPS publik, SSH (8022)"
+      "desc": "HTTP Wi-Fi khusus ~/work/public (8080), Tunnel HTTPS loopback + konfirmasi, SSH (8022)"
     },
     {
       "id": "pkg",
@@ -31,7 +31,7 @@
       "id": "ota-sync",
       "name": "Live OTA Sync",
       "cmd": "ota-sync",
-      "desc": "Unduh pembaruan skrip & auto-router terbaru dari GitHub"
+      "desc": "Unduh pembaruan skrip (validasi shebang #!) & auto-router terbaru dari GitHub"
     }
   ]
 }

@@ -14,7 +14,10 @@ dl() {
   local url="$1" dest="$2" exec_flag="$3"
   local tmp="${dest}.tmp"
   if curl -fsSL --max-time 15 "${url}?t=$(date +%s)" -o "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
-    [ "$exec_flag" = "1" ] && chmod +x "$tmp"
+    if [ "$exec_flag" = "1" ]; then
+      head -n1 "$tmp" | grep -q '^#!' || { rm -f "$tmp"; FAIL_CNT=$((FAIL_CNT + 1)); echo "[!] File bukan skrip valid: $url" >&2; return 0; }
+      chmod +x "$tmp"
+    fi
     mv -f "$tmp" "$dest"
     OK_CNT=$((OK_CNT + 1))
   else
@@ -54,12 +57,54 @@ _aistudio_shq() {
   local s="$1"
   printf "'%s'" "${s//\'/\'\\\'\'}"
 }
+_aistudio_is_heavy() {
+  local cmd="$1"
+  shift || true
+  local first_word="${cmd%% *}"
+  local full="$cmd $*"
+  local avail_kb
+  avail_kb=$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 2000000)
+  [ "${avail_kb:-2000000}" -lt 921600 ] && return 0
+  case "$first_word" in
+    docker|docker-compose|podman|kubectl|helm|terraform|ansible|\
+    gradle|./gradlew|mvn|cargo|rustc|cmake|ninja|bazel|flutter|\
+    ffmpeg|blender|ollama|vllm|whisper) return 0 ;;
+  esac
+  case "$full" in
+    *"npm run build"*|*"pnpm build"*|*"yarn build"*|*"make -j"*|*"pytest"*|*"pip install torch"*|*"pip install tensorflow"*) return 0 ;;
+  esac
+  return 1
+}
+_aistudio_try_cloud() {
+  local qcmd="$1" qargs="$2" allow_cs="${3:-0}"
+  [ -f "$HOME/.config/aistudio/cloud_vm.conf" ] || return 127
+  local CLOUD_TYPE="" SSH_TARGET="" SSH_PORT="22" CS_NAME=""
+  source "$HOME/.config/aistudio/cloud_vm.conf" 2>/dev/null || return 127
+  if [ "$CLOUD_TYPE" = "ssh" ] && [ -n "$SSH_TARGET" ] && command -v ssh >/dev/null 2>&1; then
+    if ssh -o BatchMode=yes -o ConnectTimeout=2 -p "$SSH_PORT" -- "$SSH_TARGET" "command -v -- $qcmd >/dev/null 2>&1" 2>/dev/null; then
+      ssh -o ConnectTimeout=3 -p "$SSH_PORT" -- "$SSH_TARGET" "$qcmd$qargs"
+      return $?
+    fi
+  elif [ "$allow_cs" = "1" ] && [ "$CLOUD_TYPE" = "codespace" ] && command -v gh >/dev/null 2>&1; then
+    local cs_args=()
+    [ -n "$CS_NAME" ] && cs_args=(-c "$CS_NAME")
+    gh codespace ssh "${cs_args[@]}" -- "$qcmd$qargs"
+    return $?
+  fi
+  return 127
+}
 command_not_found_handle() {
   local cmd="$1"
   shift
-  local qcmd qargs="" pd_bin="" rp="" deb_cwd=""
+  local qcmd qargs="" pd_bin="" rp="" deb_cwd="" vm_mode="auto" rc=0
   qcmd=$(_aistudio_shq "$cmd")
   for a in "$@"; do qargs+=" $(_aistudio_shq "$a")"; done
+  [ -f "$HOME/.config/aistudio/vm_mode" ] && vm_mode=$(cat "$HOME/.config/aistudio/vm_mode" 2>/dev/null || echo "auto")
+
+  if [ "$vm_mode" = "cloud" ] || { [ "$vm_mode" = "auto" ] && _aistudio_is_heavy "$cmd" "$@"; }; then
+    rc=0; _aistudio_try_cloud "$qcmd" "$qargs" 1 || rc=$?
+    [ "$rc" -ne 127 ] && return "$rc"
+  fi
   if command -v tux >/dev/null 2>&1; then
     if tux "command -v -- $qcmd >/dev/null 2>&1" 2>/dev/null; then
       tux "$qcmd$qargs"
@@ -89,6 +134,10 @@ command_not_found_handle() {
       ssh -o ConnectTimeout=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p 2222 root@127.0.0.1 "$qcmd$qargs"
       return $?
     fi
+  fi
+  if [ "$vm_mode" = "auto" ]; then
+    rc=0; _aistudio_try_cloud "$qcmd" "$qargs" 0 || rc=$?
+    [ "$rc" -ne 127 ] && return "$rc"
   fi
   echo "bash: $cmd: command not found" >&2
   return 127

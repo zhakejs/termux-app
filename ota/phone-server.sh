@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -e
-WEB_DIR="$HOME/work"
-[ -d "$WEB_DIR" ] || WEB_DIR="/sdcard/Workspace"
+BASE_DIR="$HOME/work"
+[ -d "$BASE_DIR" ] || BASE_DIR="/sdcard/Workspace"
+WEB_DIR="$BASE_DIR/public"
 mkdir -p "$WEB_DIR"
 
 get_ip() {
@@ -9,7 +10,7 @@ get_ip() {
 }
 
 echo "=== Termux AI Studio — Phone Server ==="
-echo "Folder web aktif: $WEB_DIR"
+echo "Folder publik terisolasi: $WEB_DIR"
 echo "  [1] Web Server Wi-Fi Lokal (port 8080)"
 echo "  [2] Web Server + Tunnel HTTPS Publik (cloudflared / localhost.run)"
 echo "  [3] SSH Server HP (port 8022)"
@@ -22,12 +23,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-start_http() {
-  python3 -m http.server 8080 --directory "$WEB_DIR" >/dev/null 2>&1 &
+start_http_loopback() {
+  python3 -m http.server 8080 --bind 127.0.0.1 --directory "$WEB_DIR" >/dev/null 2>&1 &
   SRV_PID=$!
   sleep 1
   if ! kill -0 "$SRV_PID" 2>/dev/null; then
-    echo "[!] Gagal menyalakan HTTP server di port 8080 (port mungkin sedang dipakai)."
+    echo "[!] Gagal menyalakan HTTP server di 127.0.0.1:8080 (port mungkin sedang dipakai)."
     exit 1
   fi
 }
@@ -35,11 +36,13 @@ start_http() {
 case "$MODE" in
   1)
     IP=$(get_ip)
-    echo "[*] Menyalakan HTTP server di http://${IP}:8080 (Ctrl+C untuk berhenti)"
+    echo "[*] Menyalakan HTTP server Wi-Fi di http://${IP}:8080 (Ctrl+C untuk berhenti)"
     exec python3 -m http.server 8080 --directory "$WEB_DIR"
     ;;
   2)
-    start_http
+    read -rp "[Keamanan] Tunnel publik akan mengekspos $WEB_DIR ke internet. Lanjutkan? [y/N]: " ans
+    case "$ans" in y|Y|yes|YES) ;; *) echo "Dibatalkan."; exit 0 ;; esac
+    start_http_loopback
     if command -v cloudflared >/dev/null 2>&1; then
       echo "[*] Membuka tunnel publik via cloudflared..."
       cloudflared tunnel --url http://127.0.0.1:8080

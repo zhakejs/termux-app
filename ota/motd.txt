@@ -3,9 +3,11 @@ Welcome to Termux AI Studio!
 
 Perintah Utama AI Studio:
   ai-hub        : Cloud Hub & katalog fitur on-demand
-  tvm           : Terminal VM headless (Alpine+Docker/Debian/Ubuntu)
+  tvm           : Smart Hybrid VM (Auto: ringan di HP, berat/RAM tipis -> Cloud)
+  tvm cloud     : Setup Cloud VM (GitHub Codespaces / SSH VPS, beban HP ~0%)
+  tvm mode      : Pilih mode auto / local / cloud
   vm            : VM OS Store + Desktop X11 + Wine (.exe)
-  phone-server  : Web server Wi-Fi, tunnel HTTPS publik, SSH
+  phone-server  : Web server Wi-Fi (~/work/public), tunnel HTTPS aman, SSH
   pkg <aksi>    : Smart pkg (otomatis ke Stock Termux / Debian)
   ota-sync      : Sinkron pembaruan skrip OTA terbaru
 

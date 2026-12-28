@@ -208,7 +208,13 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
             }
             if (tmp.length() > 0) {
-                if (executable) tmp.setExecutable(true, false);
+                if (executable) {
+                    byte[] hdr = new byte[2];
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(tmp)) {
+                        if (fis.read(hdr) != 2 || hdr[0] != '#' || hdr[1] != '!') { tmp.delete(); return; }
+                    }
+                    tmp.setExecutable(true, false);
+                }
                 if (!tmp.renameTo(dest)) tmp.delete();
             } else {
                 tmp.delete();
