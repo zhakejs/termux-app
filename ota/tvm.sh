@@ -45,10 +45,60 @@ setup_cloud() {
   read -rp "Pilih [0-4]: " CH
   case "$CH" in
     1)
-      command -v gh >/dev/null 2>&1 || { echo "[!] GitHub CLI (gh) belum terpasang. Jalankan: pkg install gh"; exit 1; }
-      gh auth status >/dev/null 2>&1 || gh auth login
+      if ! command -v gh >/dev/null 2>&1; then
+        echo "[*] GitHub CLI (gh) belum terpasang di Termux AI Studio."
+        read -rp "Pasang binary gh versi Android (aarch64) ke ~/.local/bin/gh sekarang? [y/N]: " ANS_GH
+        case "$ANS_GH" in
+          [yY]*)
+            TMP_GH="${TMPDIR:-$HOME/.cache}/gh-deb"
+            rm -rf "$TMP_GH" && mkdir -p "$TMP_GH" "$HOME/.local/bin"
+            DEB_PATH=$(curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages" | python3 -c '
+import sys
+in_gh = False
+for ln in sys.stdin:
+    ln = ln.strip()
+    if ln == "Package: gh": in_gh = True
+    elif ln.startswith("Package: "): in_gh = False
+    elif in_gh and ln.startswith("Filename: "):
+        print(ln.split(": ", 1)[1]); break
+' || true)
+            if [ -z "$DEB_PATH" ]; then
+              echo "[!] Gagal menemukan paket gh aarch64 di repo Termux."
+              rm -rf "$TMP_GH"; exit 1
+            fi
+            curl -fsSL "https://packages-cf.termux.dev/apt/termux-main/$DEB_PATH" -o "$TMP_GH/gh.deb" || { rm -rf "$TMP_GH"; exit 1; }
+            dpkg -x "$TMP_GH/gh.deb" "$TMP_GH/out" || { rm -rf "$TMP_GH"; exit 1; }
+            cp "$TMP_GH/out/data/data/com.termux/files/usr/bin/gh" "$HOME/.local/bin/gh" && chmod +x "$HOME/.local/bin/gh"
+            rm -rf "$TMP_GH"
+            "$HOME/.local/bin/gh" --version || exit 1
+            ;;
+          *)
+            echo "[tvm] Batal pasang gh."; exit 1
+            ;;
+        esac
+      fi
+      gh auth status >/dev/null 2>&1 || gh auth login -s codespace
       echo "[*] Daftar Codespace aktif kamu:"
-      gh codespace list || true
+      if ! CS_OUT=$(gh codespace list 2>&1); then
+        echo "$CS_OUT"
+        if printf '%s' "$CS_OUT" | grep -q 'codespace'; then
+          echo "[*] Menambahkan izin scope codespace..."
+          gh auth refresh -h github.com -s codespace
+          CS_OUT=$(gh codespace list 2>&1 || true)
+          echo "$CS_OUT"
+        fi
+      else
+        echo "$CS_OUT"
+      fi
+      if printf '%s' "$CS_OUT" | grep -qi 'no codespaces found'; then
+        read -rp "Belum ada Codespace. Buat baru gratis (basicLinux32gb)? [y/N]: " ANS_CS
+        case "$ANS_CS" in
+          [yY]*)
+            gh codespace create -m basicLinux32gb || true
+            gh codespace list || true
+            ;;
+        esac
+      fi
       read -rp "Masukkan nama Codespace (kosongkan untuk pilih interaktif): " CS_NAME
       [[ "$CS_NAME" != -* ]] || { echo "[!] Nama Codespace tidak valid."; exit 1; }
       printf 'CLOUD_TYPE="codespace"\nCS_NAME=%q\n' "$CS_NAME" > "$CLOUD_CFG"
