@@ -96,11 +96,11 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
                         + "TUGAS BOSS: " + mBossGoal + "\n\n"
                         + "INSTRUKSI:\n"
                         + "1. Gunakan konteks di atas — JANGAN menyuruh instal ulang paket/tool yang sudah terpasang.\n"
-                        + "2. DILARANG bertanya balik ke pengguna. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (dilarang rm -rf).")
+                        + "2. DILARANG bertanya balik ke pengguna. Susun rencana teknis singkat dan draf perintah bash Termux yang aman (hanya perintah aman).")
                     : ("Kamu adalah Eksekutor Termux otomatis.\n"
                         + mTermuxContextSnapshot + "\n\n"
                         + "TUGAS BOSS: " + mBossGoal + "\n\n"
-                        + "ATURAN WAJIB: Jawab HANYA dengan SATU blok kode ```bash ... ``` yang aman (tanpa rm -rf) dan siap langsung dijalankan di Termux.");
+                        + "ATURAN WAJIB: Jawab HANYA dengan SATU blok kode ```bash ... ``` yang aman (hanya perintah aman) dan siap langsung dijalankan di Termux.");
 
                 final String targetTab = mRouter.resolveTabForModel(activeModel);
                 if (sidangOn) mPlannerTab = targetTab;
@@ -223,7 +223,7 @@ public class MissionOrchestrator implements AiTerminalBridge.Listener {
         if (mSidangFeedback.length() > 0) {
             sb.append("KOMENTAR & KOREKSI SIDANG AI LAIN:\n").append(mSidangFeedback).append("\n");
         }
-        sb.append("ATURAN WAJIB: DILARANG bertanya balik ke pengguna. Jawab HANYA dengan SATU blok kode ```bash ... ``` yang sudah dikoreksi, aman (tanpa rm -rf), dan siap langsung dijalankan di Termux.");
+        sb.append("ATURAN WAJIB: DILARANG bertanya balik ke pengguna. Jawab HANYA dengan SATU blok kode ```bash ... ``` yang sudah dikoreksi, aman (hanya perintah aman), dan siap langsung dijalankan di Termux.");
 
         final String execTab = mRouter.resolveTabForModel(execModel);
         final String execDomModel = mRouter.resolveDomModelName(execModel);
