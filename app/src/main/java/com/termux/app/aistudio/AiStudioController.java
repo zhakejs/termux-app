@@ -144,11 +144,65 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
         ensureBundledTool("projshare.py", "projshare");
         ensureBundledTool("pkg-guard", "pkg-guard");
         ensureCleanBashPrompt();
+        fixInitPropertiesAndSyncOtaAsync();
         startLocalStockBridge();
         String startModel = mRouter.isSidangModeEnabled() ? mRouter.getPlannerModel() : mRouter.getExecutorModel();
         String startTab = mRouter.resolveTabForModel(startModel);
         mTabPool.prewarmTab(startTab);
         mChatView.addSystemMessage("Auto-start AI: Menyiapkan tab " + AiTabPoolManager.getDisplayName(startTab) + " di latar belakang...");
+    }
+
+    private void fixInitPropertiesAndSyncOtaAsync() {
+        Thread t = new Thread(() -> {
+            try {
+                File initProp = new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/profile.d/init-termux-properties.sh");
+                if (initProp.exists() && initProp.canWrite()) {
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new FileReader(initProp))) {
+                        String ln;
+                        while ((ln = br.readLine()) != null) sb.append(ln).append('\n');
+                    }
+                    String raw = sb.toString();
+                    if (raw.contains("/data/data/com.termux/files/")) {
+                        String fixed = raw
+                            .replace("/data/data/com.termux/files/home", "$HOME")
+                            .replace("/data/data/com.termux/files/usr", "$PREFIX");
+                        try (FileOutputStream fos = new FileOutputStream(initProp)) {
+                            fos.write(fixed.getBytes(StandardCharsets.UTF_8));
+                        }
+                    }
+                }
+                File binDir = new File(TermuxConstants.TERMUX_HOME_DIR_PATH + "/.local/bin");
+                if (!binDir.exists()) binDir.mkdirs();
+                String base = "https://raw.githubusercontent.com/zhakejs/termux-app/master/ota/";
+                downloadOtaFile(base + "motd.txt", new File(TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/motd"), false);
+                downloadOtaFile(base + "ai-hub.sh", new File(binDir, "ai-hub"), true);
+                downloadOtaFile(base + "pc-emu.sh", new File(binDir, "pc-emu"), true);
+                downloadOtaFile(base + "phone-server.sh", new File(binDir, "phone-server"), true);
+                downloadOtaFile(base + "ota-sync.sh", new File(binDir, "ota-sync"), true);
+                if ("/data/data/com.termux.aistudio/files/usr".equals(TermuxConstants.TERMUX_PREFIX_DIR_PATH)) {
+                    downloadOtaFile(base + "pkg-wrapper.sh", new File(binDir, "pkg"), true);
+                }
+            } catch (Exception ignored) {}
+        }, "aistudio-ota-sync");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void downloadOtaFile(String urlStr, File dest, boolean executable) {
+        try {
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(urlStr).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setUseCaches(false);
+            if (conn.getResponseCode() != 200) return;
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(dest)) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+            if (executable) dest.setExecutable(true, false);
+        } catch (Exception ignored) {}
     }
 
     private void bindViews() {
@@ -973,6 +1027,10 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
 
     private void showToolsMenu(View anchor) {
         final String[] labels = new String[] {
+            "Cloud Hub Fitur GitHub (ai-hub)",
+            "HP Jadi Server (Lokal / Publik / SSH)",
+            "PC Emulator (Desktop / Wine / QEMU)",
+            "Sinkron Live OTA (Tanpa Install APK)",
             "Pasang APK / XAPK / APKS",
             "Hubungkan / Akses Termux Asli",
             "Impor File / ZIP ke Termux",
@@ -996,13 +1054,21 @@ public class AiStudioController implements MissionOrchestrator.UiCallback {
                 ? "Suara AI: ON (Ketuk untuk Matikan)" : "Suara AI: OFF (Ketuk untuk Nyalakan)"
         };
         final int[] ids = new int[] {
-            19, 18, 17, 15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16
+            20, 23, 21, 22, 19, 18, 17, 15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16
         };
         new AlertDialog.Builder(mActivity)
             .setTitle("Menu Alat Termux AI Studio")
             .setItems(labels, (dialog, which) -> {
                 int id = ids[which];
-                if (id == 19) {
+                if (id == 20) {
+                    runInTerminal("ai-hub");
+                } else if (id == 23) {
+                    runInTerminal("phone-server");
+                } else if (id == 21) {
+                    runInTerminal("pc-emu");
+                } else if (id == 22) {
+                    runInTerminal("ota-sync");
+                } else if (id == 19) {
                     openApkInstallerPicker();
                 } else if (id == 18) {
                     requestOrRunStockTermux();

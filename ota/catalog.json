@@ -1,0 +1,37 @@
+{
+  "version": "1.1.0",
+  "repo": "https://raw.githubusercontent.com/zhakejs/termux-app/master",
+  "features": [
+    {
+      "id": "phone-server",
+      "name": "HP Jadi Server (Web Lokal / Publik HTTPS / SSH)",
+      "url": "ota/phone-server.sh",
+      "cmd": "bash"
+    },
+    {
+      "id": "pc-emu",
+      "name": "PC Emulator Hub (Desktop XFCE / Wine .exe / QEMU)",
+      "url": "ota/pc-emu.sh",
+      "cmd": "bash"
+    },
+    {
+      "id": "setup-proot",
+      "name": "Install Linux Debian Penuh Mandiri (proot-distro)",
+      "url": "scripts/setup-proot.sh",
+      "cmd": "bash"
+    },
+    {
+      "id": "ota-sync",
+      "name": "Sinkron Live OTA (MOTD, pkg, ai-hub, phone-server)",
+      "url": "ota/ota-sync.sh",
+      "cmd": "bash"
+    },
+    {
+      "id": "clean-apk",
+      "name": "Bersihkan Sisa APK Update di Download",
+      "url": "ota/pc-emu.sh",
+      "args": "4",
+      "cmd": "bash"
+    }
+  ]
+}
